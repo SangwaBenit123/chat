@@ -7,8 +7,24 @@ let currentChatUserId = null;
 let currentUserId = null;
 let unreadCount = 0;
 
-document.addEventListener('DOMContentLoaded', () => {
-    showFeed();
+document.addEventListener('DOMContentLoaded', async () => {
+    // 1. Always hide feed on load
+    document.getElementById('feed-screen').classList.add('hidden');
+    document.getElementById('auth-screen').classList.remove('hidden');
+    document.body.classList.remove('dark-mode');
+
+    // 2. Check if already logged in
+    try {
+        const res = await fetch('/api/profile', { credentials: 'include' });
+        if (res.ok) {
+            const data = await res.json();
+            currentUserId = data.id;
+            showFeed();
+            switchView('feed');
+        }
+    } catch (err) {
+        console.log("Not logged in");
+    }
 });
 
 function showToast(message, type = 'info') {
@@ -105,30 +121,20 @@ async function handleRegister(e) {
 }
 
 async function showFeed() {
-    try {
-        const res = await fetch('/api/profile', { credentials: 'include' });
-        if (!res.ok) return; 
-        
-        const data = await res.json();
-        currentUserId = data.id;
-        
-        document.getElementById('auth-screen').classList.add('hidden');
-        document.getElementById('feed-screen').classList.remove('hidden');
-        document.body.classList.add('dark-mode');
-        
-        initWebSocket();
-        loadProfile();
-    } catch (err) {
-        console.log("No active session");
-    }
+    document.getElementById('auth-screen').classList.add('hidden');
+    document.getElementById('feed-screen').classList.remove('hidden');
+    document.body.classList.add('dark-mode');
+    
+    // Ensure we have the profile loaded before initializing WebSockets
+    await loadProfile();
+    initWebSocket();
 }
 
 async function logout() {
     await fetch(`${API_URL}/logout`, { method: 'POST', credentials: 'include' });
     if (socket) socket.close();
-    document.getElementById('auth-screen').classList.remove('hidden');
-    document.getElementById('feed-screen').classList.add('hidden');
-    document.body.classList.remove('dark-mode');
+    // Force a page reload to clear all state and reset the UI
+    window.location.reload();
 }
 
 function switchView(view) {
@@ -237,7 +243,6 @@ async function loadFeed() {
         const posts = await res.json();
         
         if (posts.length === 0) {
-            // NEW EMPTY STATE
             feedContainer.innerHTML = `
                 <div class="empty-state">
                     <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
