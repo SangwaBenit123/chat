@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+    <!-- AUTH SCREEN -->
+    <div id="auth-screen" class="container">
+        <div class="auth-box">
+            <h1>Chat</h1>
+            <p id="auth-error" class="error-text hidden"></p>
+            <form id="login-form" onsubmit="handleLogin(event)">
+                <input type="text" id="login-username" placeholder="Username" required>
+                <input type="password" id="login-password" placeholder="Password" required>
+                <button type="submit" class="btn-primary">Log In</button>
+            </form>
+            <form id="register-form" class="hidden" onsubmit="handleRegister(event)">
+                <input type="text" id="reg-username" placeholder="Choose a Username" required>
+                <input type="password" id="reg-password" placeholder="Create a Password" required>
+                <button type="submit" class="btn-primary">Sign Up</button>
+            </form>
+            <div class="divider">OR</div>
+            <p class="switch-auth">
+                <span id="switch-text">Don't have an account?</span> 
+                <a href="#" id="switch-btn" onclick="toggleAuthMode()">Sign up</a>
+            </p>
+        </div>
+    </div>
+
+    <!-- FEED / MAIN SCREEN -->
+    <div id="feed-screen" class="hidden">
+        <nav class="navbar">
+            <h2>Chat</h2>
+            <div class="nav-links">
+                <button onclick="switchView('feed')" class="nav-btn">Feed</button>
+                <button onclick="switchView('messages')" class="nav-btn">Messages</button>
+                <button onclick="switchView('profile')" class="nav-btn">Profile</button>
+                <button onclick="logout()" class="btn-logout">Log Out</button>
+            </div>
+        </nav>
+        
+        <div class="feed-container">
+            <!-- Profile View -->
+            <div id="profile-view" class="hidden">
+                <div class="profile-header">
+                    <img id="profile-img" src="/uploads/default.png" alt="Profile Picture" class="avatar">
+                    <div class="profile-info">
+                        <h2 id="profile-username">username</h2>
+                        <p id="profile-bio">New user on the platform!</p>
+                    </div>
+                </div>
+                <div class="profile-edit-box">
+                    <h3>Edit Profile</h3>
+                    <form id="edit-profile-form" onsubmit="updateProfile(event)">
+                        <textarea id="edit-bio" placeholder="Tell us about yourself..." rows="3"></textarea>
+                        <div style="margin-top: 10px;">
+                            <label style="font-size: 14px; font-weight: bold;">Change Profile Picture:</label><br>
+                            <input type="file" id="edit-avatar" accept="image/*" style="margin-top: 5px;">
+                        </div>
+                        <button type="submit" class="btn-primary" style="width: 200px; margin-top: 15px;">Save Changes</button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Feed View -->
+            <div id="feed-view">
+                <div class="create-post-box">
+                    <h3>Create a Post</h3>
+                    <form id="create-post-form" onsubmit="createPost(event)">
+                        <input type="file" id="post-image" accept="image/*" required>
+                        <input type="text" id="post-caption" placeholder="Write a caption...">
+                        <button type="submit" class="btn-primary" style="width: 150px;">Post</button>
+                    </form>
+                </div>
+                <div id="feed-posts"></div>
+            </div>
+
+            <!-- Messages View -->
+            <div id="messages-view" class="hidden chat-layout">
+                <!-- Sidebar (User List) -->
+                <div class="chat-sidebar">
+                    <h3>Contacts</h3>
+                    <div id="user-list" class="user-list">
+                        <!-- Users load here -->
+                    </div>
+                </div>
+                <!-- Chat Window -->
+                <div class="chat-window">
+                    <div class="chat-header" id="chat-header">Select a user to start chatting</div>
+                    <div class="chat-history" id="chat-history"></div>
+                    <form id="chat-form" class="chat-input-form hidden" onsubmit="sendMessage(event)">
+                        <input type="text" id="chat-input" placeholder="Type a message..." required>
+                        <button type="submit" class="btn-primary" style="width: 80px; margin: 0;">Send</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- COMMENTS MODAL -->
+    <div id="comments-modal" class="modal hidden">
+        <div class="modal-content">
+            <span class="close-btn" onclick="closeComments()">&times;</span>
+            <h3>Comments</h3>
+            <div id="comments-list" class="comments-list"></div>
+            <form onsubmit="submitComment(event)" class="comment-form">
+                <input type="text" id="comment-text" placeholder="Write a comment..." required>
+                <button type="submit" class="btn-primary" style="width: 80px; margin: 0;">Send</button>
+            </form>
+        </div>
+    </div>
+
+    <script src="/js/auth.js"></script>
+</body>
+</html>
