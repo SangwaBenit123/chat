@@ -8,9 +8,32 @@ let currentUserId = null;
 let unreadCount = 0;
 
 document.addEventListener('DOMContentLoaded', () => {
-    // We can't check localStorage anymore. We just try to load the profile.
     showFeed();
 });
+
+// --- TOAST NOTIFICATIONS ---
+function showToast(message, type = 'info') {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    toast.innerText = message;
+    container.appendChild(toast);
+    setTimeout(() => { toast.remove(); }, 3000);
+}
+
+// --- LOADING BUTTON HELPER ---
+function setLoading(btnId, isLoading, text = 'Loading...') {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    if (isLoading) {
+        btn.disabled = true;
+        btn.dataset.originalText = btn.innerHTML;
+        btn.innerHTML = `<span class="spinner"></span> ${text}`;
+    } else {
+        btn.disabled = false;
+        btn.innerHTML = btn.dataset.originalText;
+    }
+}
 
 function toggleAuthMode() {
     isLoginMode = !isLoginMode;
@@ -34,6 +57,7 @@ function hideError() {
 async function handleLogin(e) {
     e.preventDefault();
     hideError();
+    setLoading('login-btn', true, 'Logging in...');
     const username = document.getElementById('login-username').value;
     const password = document.getElementById('login-password').value;
 
@@ -41,20 +65,25 @@ async function handleLogin(e) {
         const res = await fetch(`${API_URL}/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            credentials: 'include', // CRITICAL: Tell browser to accept/send cookies
+            credentials: 'include',
             body: JSON.stringify({ username, password })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Login failed');
 
+        showToast('Login successful', 'success');
         showFeed();
         switchView('feed');
-    } catch (err) { showError(err.message); }
+    } catch (err) { 
+        showError(err.message); 
+        setLoading('login-btn', false);
+    }
 }
 
 async function handleRegister(e) {
     e.preventDefault();
     hideError();
+    setLoading('reg-btn', true, 'Creating...');
     const username = document.getElementById('reg-username').value;
     const password = document.getElementById('reg-password').value;
 
@@ -68,19 +97,19 @@ async function handleRegister(e) {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Registration failed');
 
-        alert('Account created successfully! Please log in.');
+        showToast('Account created successfully!', 'success');
         toggleAuthMode();
-    } catch (err) { showError(err.message); }
+    } catch (err) { 
+        showError(err.message); 
+    } finally {
+        setLoading('reg-btn', false);
+    }
 }
 
 async function showFeed() {
     try {
-        // Verify session by trying to load profile
         const res = await fetch('/api/profile', { credentials: 'include' });
-        if (!res.ok) {
-            // Not logged in, stay on auth screen
-            return; 
-        }
+        if (!res.ok) return; 
         
         const data = await res.json();
         currentUserId = data.id;
@@ -142,6 +171,7 @@ async function loadProfile() {
 
 async function updateProfile(e) {
     e.preventDefault();
+    setLoading('profile-save-btn', true, 'Saving...');
     const bio = document.getElementById('edit-bio').value;
     const avatarInput = document.getElementById('edit-avatar');
 
@@ -155,8 +185,17 @@ async function updateProfile(e) {
             credentials: 'include',
             body: formData
         });
-        if (res.ok) { alert('Profile updated successfully!'); loadProfile(); }
-    } catch (err) { alert(err.message); }
+        if (res.ok) { 
+            showToast('Profile updated successfully!', 'success'); 
+            loadProfile(); 
+        } else {
+            throw new Error('Failed to update profile');
+        }
+    } catch (err) { 
+        showToast(err.message, 'error'); 
+    } finally {
+        setLoading('profile-save-btn', false);
+    }
 }
 
 // --- FEED & POSTS LOGIC ---
@@ -165,8 +204,9 @@ async function createPost(e) {
     const imageInput = document.getElementById('post-image');
     const caption = document.getElementById('post-caption').value;
 
-    if (!imageInput.files[0]) return alert('Please select an image');
-
+    if (!imageInput.files[0]) return showToast('Please select an image', 'error');
+    
+    setLoading('post-btn', true, 'Posting...');
     const formData = new FormData();
     formData.append('post_image', imageInput.files[0]);
     formData.append('caption', caption);
@@ -178,22 +218,32 @@ async function createPost(e) {
             body: formData
         });
         if (!res.ok) throw new Error('Failed to post');
+        
         imageInput.value = '';
         document.getElementById('post-caption').value = '';
+        showToast('Post created!', 'success');
         loadFeed();
-    } catch (err) { alert(err.message); }
+    } catch (err) { 
+        showToast(err.message, 'error'); 
+    } finally {
+        setLoading('post-btn', false);
+    }
 }
 
 async function loadFeed() {
     const feedContainer = document.getElementById('feed-posts');
-    feedContainer.innerHTML = '<p>Loading feed...</p>';
+    // SKELETON LOADER
+    feedContainer.innerHTML = `
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+    `;
 
     try {
         const res = await fetch('/api/posts', { credentials: 'include' });
         const posts = await res.json();
         feedContainer.innerHTML = '';
         if (posts.length === 0) {
-            feedContainer.innerHTML = '<p>No posts yet. Be the first to post!</p>';
+            feedContainer.innerHTML = '<p style="text-align:center; color:#888; margin-top:20px;">No posts yet. Be the first to post!</p>';
             return;
         }
 
@@ -216,7 +266,7 @@ async function loadFeed() {
                 </div>
             `;
         });
-    } catch (err) { feedContainer.innerHTML = `<p class="error-text">${err.message}</p>`; }
+    } catch (err) { feedContainer.innerHTML = `<p class="error-text" style="text-align:center;">${err.message}</p>`; }
 }
 
 async function toggleLike(postId) {
@@ -241,26 +291,30 @@ async function loadComments(postId) {
     const res = await fetch(`/api/posts/${postId}/comments`);
     const comments = await res.json();
     list.innerHTML = '';
-    if (comments.length === 0) { list.innerHTML = '<p>No comments yet.</p>'; return; }
+    if (comments.length === 0) { list.innerHTML = '<p style="color:#888;">No comments yet.</p>'; return; }
     comments.forEach(c => { list.innerHTML += `<div class="comment-item"><strong>@${c.username}</strong> ${c.text}</div>`; });
 }
 
 async function submitComment(e) {
     e.preventDefault();
+    setLoading('comment-btn', true, 'Sending...');
     const text = document.getElementById('comment-text').value;
-    await fetch(`/api/posts/${currentPostIdForComments}/comment`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ text })
-    });
-    document.getElementById('comment-text').value = '';
-    loadComments(currentPostIdForComments);
+    try {
+        await fetch(`/api/posts/${currentPostIdForComments}/comment`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ text })
+        });
+        document.getElementById('comment-text').value = '';
+        loadComments(currentPostIdForComments);
+    } finally {
+        setLoading('comment-btn', false);
+    }
 }
 
 // --- CHAT & WEBSOCKET LOGIC ---
 function initWebSocket() {
-    // We don't pass the token in the URL anymore! The browser sends the cookie automatically.
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(`${protocol}//${window.location.host}`);
 
@@ -276,6 +330,7 @@ function initWebSocket() {
                 const badge = document.getElementById('notif-badge');
                 badge.innerText = unreadCount;
                 badge.classList.remove('hidden');
+                showToast('New message received!', 'info'); // Show a toast for new messages!
             }
         }
     };

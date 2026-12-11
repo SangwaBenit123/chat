@@ -5,11 +5,12 @@ body { background-color: #fafafa; color: #262626; display: flex; justify-content
 /* Auth Screen */
 #auth-screen { width: 100%; max-width: 350px; margin: auto; }
 .auth-box { background: white; border: 1px solid #dbdbdb; padding: 40px; text-align: center; border-radius: 4px; }
-.auth-box h1 { font-size: 2.5rem; font-weight: 800; color: #0095f6; letter-spacing: -1px; margin-bottom: 20px; }
+.auth-box h1 { font-size: 2.5rem; font-weight: 800; color: #0095f6; letter-spacing: -1px; }
 input[type="text"], input[type="password"] { width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #dbdbdb; border-radius: 4px; background: #fafafa; font-size: 14px; }
 input:focus { outline: none; border-color: #a8a8a8; }
-.btn-primary { padding: 10px; background: #0095f6; color: white; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; }
+.btn-primary { padding: 10px; background: #0095f6; color: white; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; position: relative; display: flex; justify-content: center; align-items: center; transition: 0.2s; }
 .btn-primary:hover { background: #0077c5; }
+.btn-primary:disabled { background: #a8d8f8; cursor: not-allowed; }
 .divider { display: flex; align-items: center; margin: 20px 0; color: #8e8e8e; font-size: 12px; font-weight: bold; }
 .divider::before, .divider::after { content: ""; flex: 1; border-bottom: 1px solid #dbdbdb; margin: 0 10px; }
 .switch-auth { font-size: 14px; margin-top: 15px; }
@@ -77,7 +78,6 @@ input:focus { outline: none; border-color: #a8a8a8; }
 .user-item:hover { background: #1a1a1a; }
 .user-item.active { background: #262626; }
 .user-item .avatar { width: 40px; height: 40px; border: none; }
-
 .chat-window { flex: 1; display: flex; flex-direction: column; background: #121212; }
 .chat-header { padding: 15px; border-bottom: 1px solid #262626; color: white; font-weight: bold; }
 .chat-history { flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
@@ -86,6 +86,19 @@ input:focus { outline: none; border-color: #a8a8a8; }
 .message-bubble.received { background: #262626; color: white; align-self: flex-start; border-bottom-left-radius: 2px; }
 .chat-input-form { display: flex; padding: 15px; gap: 10px; border-top: 1px solid #262626; }
 .chat-input-form input { margin: 0; flex: 1; background: #000; border: 1px solid #333; color: white; }
+
+/* TOAST NOTIFICATIONS */
+.toast-container { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 9999; }
+.toast { background: #1e293b; color: white; padding: 15px 25px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); font-size: 14px; font-weight: bold; border-left: 4px solid #0095f6; animation: slideIn 0.3s ease-out forwards; }
+.toast.error { border-left-color: #ed4956; }
+.toast.success { border-left-color: #10b981; }
+@keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+/* LOADING SPINNER & SKELETON */
+.spinner { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.3); border-radius: 50%; border-top-color: white; animation: spin 0.8s linear infinite; margin-right: 8px; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.skeleton { background: linear-gradient(90deg, #1a1a1a 25%, #262626 50%, #1a1a1a 75%); background-size: 200% 100%; animation: pulse 1.5s infinite; border-radius: 8px; margin-bottom: 20px; height: 300px; }
+@keyframes pulse { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
 /* Dark mode overrides */
 body.dark-mode { background-color: #000; color: #fff; }
