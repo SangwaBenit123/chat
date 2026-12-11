@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="icon" type="image/svg+xml" href="/logo.svg">
     <title>Chat</title>
     <link rel="stylesheet" href="/css/style.css">
 </head>
@@ -12,8 +12,10 @@
     <!-- AUTH SCREEN -->
     <div id="auth-screen" class="container">
         <div class="auth-box">
-            <h1>Chat</h1>
-            <p id="auth-error" class="error-text hidden"></p>
+<div style="display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 20px;">
+    <img src="/logo.svg" alt="Logo" style="width: 50px; height: 50px;">
+    <h1 style="margin: 0;">Chat</h1>
+</div>            <p id="auth-error" class="error-text hidden"></p>
             <form id="login-form" onsubmit="handleLogin(event)">
                 <input type="text" id="login-username" placeholder="Username" required>
                 <input type="password" id="login-password" placeholder="Password" required>
@@ -35,7 +37,10 @@
     <!-- FEED / MAIN SCREEN -->
     <div id="feed-screen" class="hidden">
         <nav class="navbar">
-            <h2>Chat</h2>
+            <div style="display: flex; align-items: center; gap: 10px;">
+    <img src="/logo.svg" alt="Logo" style="width: 30px; height: 30px;">
+    <h2 style="margin: 0;">Chat</h2>
+</div>
             <div class="nav-links">
                 <button onclick="switchView('feed')" class="nav-btn">Feed</button>
                 <!-- ADDED: Notification Badge -->
