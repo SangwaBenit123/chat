@@ -2,15 +2,14 @@ const API_URL = '/api/auth';
 let isLoginMode = true;
 let currentPostIdForComments = null;
 
-// Chat variables
 let socket;
 let currentChatUserId = null;
 let currentUserId = null;
 let unreadCount = 0;
 
 document.addEventListener('DOMContentLoaded', () => {
-    const token = localStorage.getItem('insta_token');
-    if (token) showFeed();
+    // We can't check localStorage anymore. We just try to load the profile.
+    showFeed();
 });
 
 function toggleAuthMode() {
@@ -42,14 +41,12 @@ async function handleLogin(e) {
         const res = await fetch(`${API_URL}/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            credentials: 'include', // CRITICAL: Tell browser to accept/send cookies
             body: JSON.stringify({ username, password })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Login failed');
 
-        localStorage.setItem('insta_token', data.token);
-        localStorage.setItem('insta_username', data.username);
-        
         showFeed();
         switchView('feed');
     } catch (err) { showError(err.message); }
@@ -65,6 +62,7 @@ async function handleRegister(e) {
         const res = await fetch(`${API_URL}/register`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
             body: JSON.stringify({ username, password })
         });
         const data = await res.json();
@@ -75,17 +73,31 @@ async function handleRegister(e) {
     } catch (err) { showError(err.message); }
 }
 
-function showFeed() {
-    document.getElementById('auth-screen').classList.add('hidden');
-    document.getElementById('feed-screen').classList.remove('hidden');
-    document.body.classList.add('dark-mode');
-    initWebSocket();
-    loadProfile(); 
+async function showFeed() {
+    try {
+        // Verify session by trying to load profile
+        const res = await fetch('/api/profile', { credentials: 'include' });
+        if (!res.ok) {
+            // Not logged in, stay on auth screen
+            return; 
+        }
+        
+        const data = await res.json();
+        currentUserId = data.id;
+        
+        document.getElementById('auth-screen').classList.add('hidden');
+        document.getElementById('feed-screen').classList.remove('hidden');
+        document.body.classList.add('dark-mode');
+        
+        initWebSocket();
+        loadProfile();
+    } catch (err) {
+        console.log("No active session");
+    }
 }
 
-function logout() {
-    localStorage.removeItem('insta_token');
-    localStorage.removeItem('insta_username');
+async function logout() {
+    await fetch(`${API_URL}/logout`, { method: 'POST', credentials: 'include' });
     if (socket) socket.close();
     document.getElementById('auth-screen').classList.remove('hidden');
     document.getElementById('feed-screen').classList.add('hidden');
@@ -107,8 +119,6 @@ function switchView(view) {
     } else if (view === 'messages') {
         document.getElementById('messages-view').classList.remove('hidden');
         loadUsers();
-        
-        // Clear notification badge when going to messages
         unreadCount = 0;
         document.getElementById('notif-badge').classList.add('hidden');
     }
@@ -116,9 +126,8 @@ function switchView(view) {
 
 // --- PROFILE LOGIC ---
 async function loadProfile() {
-    const token = localStorage.getItem('insta_token');
     try {
-        const res = await fetch('/api/profile', { headers: { 'Authorization': `Bearer ${token}` } });
+        const res = await fetch('/api/profile', { credentials: 'include' });
         const data = await res.json();
         if (res.ok) {
             currentUserId = data.id;
@@ -133,7 +142,6 @@ async function loadProfile() {
 
 async function updateProfile(e) {
     e.preventDefault();
-    const token = localStorage.getItem('insta_token');
     const bio = document.getElementById('edit-bio').value;
     const avatarInput = document.getElementById('edit-avatar');
 
@@ -144,7 +152,7 @@ async function updateProfile(e) {
     try {
         const res = await fetch('/api/profile', {
             method: 'PUT',
-            headers: { 'Authorization': `Bearer ${token}` },
+            credentials: 'include',
             body: formData
         });
         if (res.ok) { alert('Profile updated successfully!'); loadProfile(); }
@@ -154,7 +162,6 @@ async function updateProfile(e) {
 // --- FEED & POSTS LOGIC ---
 async function createPost(e) {
     e.preventDefault();
-    const token = localStorage.getItem('insta_token');
     const imageInput = document.getElementById('post-image');
     const caption = document.getElementById('post-caption').value;
 
@@ -167,7 +174,7 @@ async function createPost(e) {
     try {
         const res = await fetch('/api/posts', {
             method: 'POST',
-            headers: { 'Authorization': `Bearer ${token}` },
+            credentials: 'include',
             body: formData
         });
         if (!res.ok) throw new Error('Failed to post');
@@ -178,12 +185,11 @@ async function createPost(e) {
 }
 
 async function loadFeed() {
-    const token = localStorage.getItem('insta_token');
     const feedContainer = document.getElementById('feed-posts');
     feedContainer.innerHTML = '<p>Loading feed...</p>';
 
     try {
-        const res = await fetch('/api/posts', { headers: { 'Authorization': `Bearer ${token}` } });
+        const res = await fetch('/api/posts', { credentials: 'include' });
         const posts = await res.json();
         feedContainer.innerHTML = '';
         if (posts.length === 0) {
@@ -214,8 +220,7 @@ async function loadFeed() {
 }
 
 async function toggleLike(postId) {
-    const token = localStorage.getItem('insta_token');
-    await fetch(`/api/posts/${postId}/like`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}` } });
+    await fetch(`/api/posts/${postId}/like`, { method: 'POST', credentials: 'include' });
     loadFeed();
 }
 
@@ -242,11 +247,11 @@ async function loadComments(postId) {
 
 async function submitComment(e) {
     e.preventDefault();
-    const token = localStorage.getItem('insta_token');
     const text = document.getElementById('comment-text').value;
     await fetch(`/api/posts/${currentPostIdForComments}/comment`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ text })
     });
     document.getElementById('comment-text').value = '';
@@ -254,24 +259,19 @@ async function submitComment(e) {
 }
 
 // --- CHAT & WEBSOCKET LOGIC ---
-
 function initWebSocket() {
-    const token = localStorage.getItem('insta_token');
-    if (!token) return;
-
+    // We don't pass the token in the URL anymore! The browser sends the cookie automatically.
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    socket = new WebSocket(`${protocol}//${window.location.host}?token=${token}`);
+    socket = new WebSocket(`${protocol}//${window.location.host}`);
 
     socket.onopen = () => console.log('WebSocket connected');
     
     socket.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.type === 'new_message') {
-            // If we are currently chatting with the person who sent it
             if (currentChatUserId === data.sender_id) {
                 appendMessage(data.text, 'received');
             } else {
-                // If we are NOT in their chat, show the notification badge
                 unreadCount++;
                 const badge = document.getElementById('notif-badge');
                 badge.innerText = unreadCount;
@@ -279,21 +279,18 @@ function initWebSocket() {
             }
         }
     };
-
     socket.onclose = () => console.log('WebSocket disconnected');
 }
 
 async function loadUsers() {
-    const token = localStorage.getItem('insta_token');
     const list = document.getElementById('user-list');
     list.innerHTML = '<p>Loading contacts...</p>';
     
     try {
-        const res = await fetch('/api/users', { headers: { 'Authorization': `Bearer ${token}` } });
+        const res = await fetch('/api/users', { credentials: 'include' });
         if (!res.ok) throw new Error('Failed to fetch users');
         
         const users = await res.json();
-        
         list.innerHTML = '';
         if (users.length === 0) {
             list.innerHTML = '<p style="padding:15px; color:#888;">No other users found.</p>';
@@ -309,14 +306,11 @@ async function loadUsers() {
                 </div>
             `;
         });
-    } catch (err) {
-        list.innerHTML = `<p style="padding:15px; color:red;">${err.message}</p>`;
-    }
+    } catch (err) { list.innerHTML = `<p style="padding:15px; color:red;">${err.message}</p>`; }
 }
 
 async function openChat(userId, username) {
     currentChatUserId = userId;
-    
     document.querySelectorAll('.user-item').forEach(el => el.classList.remove('active'));
     const activeItem = document.getElementById(`user-item-${userId}`);
     if(activeItem) activeItem.classList.add('active');
@@ -324,26 +318,21 @@ async function openChat(userId, username) {
     document.getElementById('chat-header').innerText = `Chatting with @${username}`;
     document.getElementById('chat-form').classList.remove('hidden');
 
-    // Clear notification badge when opening a chat
     unreadCount = 0;
     document.getElementById('notif-badge').classList.add('hidden');
 
-    const token = localStorage.getItem('insta_token');
     const history = document.getElementById('chat-history');
     history.innerHTML = '<p>Loading...</p>';
 
     try {
-        const res = await fetch(`/api/messages/${userId}`, { headers: { 'Authorization': `Bearer ${token}` } });
+        const res = await fetch(`/api/messages/${userId}`, { credentials: 'include' });
         const messages = await res.json();
-        
         history.innerHTML = '';
         messages.forEach(msg => {
             const type = msg.sender_id == currentUserId ? 'sent' : 'received';
             appendMessage(msg.text, type);
         });
-    } catch (err) {
-        history.innerHTML = '<p>Error loading messages.</p>';
-    }
+    } catch (err) { history.innerHTML = '<p>Error loading messages.</p>'; }
 }
 
 function appendMessage(text, type) {
@@ -358,12 +347,7 @@ function sendMessage(e) {
     const text = input.value;
     if (!text || !socket) return;
 
-    socket.send(JSON.stringify({
-        type: 'chat',
-        receiver_id: currentChatUserId,
-        text: text
-    }));
-
+    socket.send(JSON.stringify({ type: 'chat', receiver_id: currentChatUserId, text: text }));
     appendMessage(text, 'sent');
     input.value = '';
 }

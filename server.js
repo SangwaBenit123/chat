@@ -8,10 +8,20 @@ const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const http = require('http');
 const WebSocket = require('ws');
+const cookieParser = require('cookie-parser');
+const rateLimit = require('express-rate-limit');
 
 const app = express();
-app.use(cors());
+app.use(cors({ origin: true, credentials: true })); // Allow cookies
 app.use(express.json());
+app.use(cookieParser());
+
+// Security: Rate Limiting
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 10, // Limit each IP to 10 login/register requests per windowMs
+    message: { error: 'Too many login attempts, please try again after 15 minutes.' }
+});
 
 // Serve the "public" folder
 app.use(express.static(path.join(__dirname, 'public')));
@@ -52,73 +62,75 @@ async function initDB() {
 }
 initDB();
 
+// Middleware to check for token in Cookies or Headers
+const verifyToken = (req, res, next) => {
+    let token = req.cookies.token; // Check cookies first
+    if (!token && req.headers.authorization) {
+        token = req.headers.authorization.split(' ')[1]; // Fallback to headers
+    }
+    if (!token) return res.status(401).json({ error: 'Unauthorized' });
+
+    jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
+        if (err) return res.status(401).json({ error: 'Invalid token' });
+        req.user = decoded;
+        next();
+    });
+};
+
 // --- IMPORT ROUTES ---
-const authRoutes = require('./routes/auth')(db);
+// We pass the limiter to the auth routes
+const authRoutes = require('./routes/auth')(db, authLimiter);
 app.use('/api/auth', authRoutes);
 
-// --- PROFILE & POST ROUTES ---
-app.get('/api/profile', async (req, res) => {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
+// --- PROFILE ROUTES ---
+app.get('/api/profile', verifyToken, async (req, res) => {
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const rs = await db.execute({ sql: `SELECT id, username, bio, profile_pic FROM users WHERE id = ?`, args: [decoded.id] });
+        const rs = await db.execute({ sql: `SELECT id, username, bio, profile_pic FROM users WHERE id = ?`, args: [req.user.id] });
         if (rs.rows.length === 0) return res.status(404).json({ error: 'User not found' });
         res.json(rs.rows[0]);
-    } catch (err) { res.status(401).json({ error: 'Invalid token' }); }
+    } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
-app.put('/api/profile', upload.single('profile_pic'), async (req, res) => {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
+app.put('/api/profile', verifyToken, upload.single('profile_pic'), async (req, res) => {
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
         const { bio } = req.body;
         let profile_pic = req.file ? req.file.filename : null;
         let sql = `UPDATE users SET bio = ?`;
         let args = [bio];
         if (profile_pic) { sql += `, profile_pic = ?`; args.push(profile_pic); }
-        sql += ` WHERE id = ?`; args.push(decoded.id);
+        sql += ` WHERE id = ?`; args.push(req.user.id);
         await db.execute({ sql, args });
         res.json({ message: 'Profile updated', profile_pic });
     } catch (err) { res.status(500).json({ error: 'Failed to update profile' }); }
 });
 
-app.post('/api/posts', upload.single('post_image'), async (req, res) => {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
+// --- POST ROUTES ---
+app.post('/api/posts', verifyToken, upload.single('post_image'), async (req, res) => {
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
         if (!req.file) return res.status(400).json({ error: 'Image is required' });
-        await db.execute({ sql: `INSERT INTO posts (user_id, image_url, caption) VALUES (?, ?, ?)`, args: [decoded.id, req.file.filename, req.body.caption || ''] });
+        await db.execute({ sql: `INSERT INTO posts (user_id, image_url, caption) VALUES (?, ?, ?)`, args: [req.user.id, req.file.filename, req.body.caption || ''] });
         res.status(201).json({ message: 'Post created' });
     } catch (err) { res.status(500).json({ error: 'Failed to create post' }); }
 });
 
-app.get('/api/posts', async (req, res) => {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
+app.get('/api/posts', verifyToken, async (req, res) => {
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
         const rs = await db.execute({
             sql: `SELECT posts.*, users.username, users.profile_pic, 
                   (SELECT COUNT(*) FROM likes WHERE post_id = posts.id) as like_count,
                   (SELECT COUNT(*) FROM comments WHERE post_id = posts.id) as comment_count,
                   (SELECT COUNT(*) FROM likes WHERE post_id = posts.id AND user_id = ?) as user_liked
-                  FROM posts JOIN users ON posts.user_id = users.id ORDER BY posts.created_at DESC`, args: [decoded.id]
+                  FROM posts JOIN users ON posts.user_id = users.id ORDER BY posts.created_at DESC`, args: [req.user.id]
         });
         res.json(rs.rows);
     } catch (err) { res.status(500).json({ error: 'Failed to load feed' }); }
 });
 
-app.post('/api/posts/:id/like', async (req, res) => {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
+app.post('/api/posts/:id/like', verifyToken, async (req, res) => {
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const check = await db.execute({ sql: `SELECT id FROM likes WHERE user_id = ? AND post_id = ?`, args: [decoded.id, req.params.id] });
-        if (check.rows.length > 0) await db.execute({ sql: `DELETE FROM likes WHERE user_id = ? AND post_id = ?`, args: [decoded.id, req.params.id] });
-        else await db.execute({ sql: `INSERT INTO likes (user_id, post_id) VALUES (?, ?)`, args: [decoded.id, req.params.id] });
+        const check = await db.execute({ sql: `SELECT id FROM likes WHERE user_id = ? AND post_id = ?`, args: [req.user.id, req.params.id] });
+        if (check.rows.length > 0) await db.execute({ sql: `DELETE FROM likes WHERE user_id = ? AND post_id = ?`, args: [req.user.id, req.params.id] });
+        else await db.execute({ sql: `INSERT INTO likes (user_id, post_id) VALUES (?, ?)`, args: [req.user.id, req.params.id] });
         res.json({ success: true });
     } catch (err) { res.status(500).json({ error: 'Failed' }); }
 });
@@ -130,42 +142,27 @@ app.get('/api/posts/:id/comments', async (req, res) => {
     } catch (err) { res.status(500).json({ error: 'Failed' }); }
 });
 
-app.post('/api/posts/:id/comment', async (req, res) => {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
+app.post('/api/posts/:id/comment', verifyToken, async (req, res) => {
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        await db.execute({ sql: `INSERT INTO comments (user_id, post_id, text) VALUES (?, ?, ?)`, args: [decoded.id, req.params.id, req.body.text] });
+        await db.execute({ sql: `INSERT INTO comments (user_id, post_id, text) VALUES (?, ?, ?)`, args: [req.user.id, req.params.id, req.body.text] });
         res.status(201).json({ success: true });
     } catch (err) { res.status(500).json({ error: 'Failed' }); }
 });
 
-// --- NEW: CHAT ROUTES ---
-
-// Get all users (for the chat sidebar)
-app.get('/api/users', async (req, res) => {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
+// --- CHAT ROUTES ---
+app.get('/api/users', verifyToken, async (req, res) => {
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const rs = await db.execute({ sql: `SELECT id, username, profile_pic FROM users WHERE id != ?`, args: [decoded.id] });
+        const rs = await db.execute({ sql: `SELECT id, username, profile_pic FROM users WHERE id != ?`, args: [req.user.id] });
         res.json(rs.rows);
-    } catch (err) { 
-        console.error(err);
-        res.status(500).json({ error: 'Failed to load users' }); 
-    }
+    } catch (err) { res.status(500).json({ error: 'Failed to load users' }); }
 });
 
-// Get chat history
-app.get('/api/messages/:userId', async (req, res) => {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
+app.get('/api/messages/:userId', verifyToken, async (req, res) => {
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
         const otherId = req.params.userId;
         const rs = await db.execute({
             sql: `SELECT * FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?) ORDER BY created_at ASC`,
-            args: [decoded.id, otherId, otherId, decoded.id]
+            args: [req.user.id, otherId, otherId, req.user.id]
         });
         res.json(rs.rows);
     } catch (err) { res.status(500).json({ error: 'Failed to load messages' }); }
@@ -175,12 +172,16 @@ app.get('/api/messages/:userId', async (req, res) => {
 const connectedUsers = new Map();
 
 wss.on('connection', (ws, req) => {
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    const token = url.searchParams.get('token');
+    // Read token from cookies in WebSocket handshake
+    const cookieHeader = req.headers.cookie;
+    if (!cookieHeader) return ws.close();
     
-    if (!token) return ws.close();
-
+    const tokenCookie = cookieHeader.split(';').find(c => c.trim().startsWith('token='));
+    if (!tokenCookie) return ws.close();
+    
+    const token = tokenCookie.split('=')[1];
     let userId;
+    
     try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
         userId = decoded.id;
@@ -192,25 +193,20 @@ wss.on('connection', (ws, req) => {
             const data = JSON.parse(message);
             if (data.type === 'chat') {
                 const { receiver_id, text } = data;
-                
                 await db.execute({
                     sql: `INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)`,
                     args: [userId, receiver_id, text]
                 });
-
                 const receiverWs = connectedUsers.get(parseInt(receiver_id));
                 if (receiverWs && receiverWs.readyState === WebSocket.OPEN) {
                     receiverWs.send(JSON.stringify({ type: 'new_message', sender_id: userId, text }));
                 }
-
                 ws.send(JSON.stringify({ type: 'message_sent', receiver_id, text }));
             }
         } catch (err) { console.error(err); }
     });
 
-    ws.on('close', () => {
-        connectedUsers.delete(userId);
-    });
+    ws.on('close', () => { connectedUsers.delete(userId); });
 });
 
 // Fallback
