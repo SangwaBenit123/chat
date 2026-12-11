@@ -1,0 +1,16 @@
+{
+  "name": "Chat - Connect Instantly",
+  "short_name": "Chat",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#0095f6",
+  "description": "A real-time social network and chat app.",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
