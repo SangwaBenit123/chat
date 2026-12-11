@@ -6,47 +6,66 @@ const { createClient } = require('@libsql/client');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
+const sharp = require('sharp'); // NEW
 const http = require('http');
 const WebSocket = require('ws');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
+const fs = require('fs');
 
 const app = express();
-app.use(cors({ origin: true, credentials: true })); // Allow cookies
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 app.use(cookieParser());
 
 // Security: Rate Limiting
 const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 10, // Limit each IP to 10 login/register requests per windowMs
+    windowMs: 15 * 60 * 1000,
+    max: 10,
     message: { error: 'Too many login attempts, please try again after 15 minutes.' }
 });
 
-// Serve the "public" folder
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Create HTTP and WebSocket servers
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
-// Connect to Database
 const db = createClient({
     url: process.env.TURSO_DATABASE_URL,
     authToken: process.env.TURSO_AUTH_TOKEN,
 });
 
-// Setup Multer
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        const folder = req.path.includes('profile') ? 'public/uploads/' : 'public/posts/';
-        cb(null, folder);
-    },
-    filename: (req, file, cb) => {
-        cb(null, `img-${Date.now()}-${file.originalname}`);
-    }
-});
+// Setup Multer to store files in MEMORY (Buffer), not disk
+const storage = multer.memoryStorage();
 const upload = multer({ storage: storage });
+
+// --- IMAGE PROCESSING MIDDLEWARE ---
+const processImage = (folder) => async (req, res, next) => {
+    if (!req.file) return next();
+    try {
+        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+        const filename = `img-${uniqueSuffix}.webp`;
+        const outputPath = path.join(__dirname, 'public', folder, filename);
+
+        // Ensure directory exists
+        if (!fs.existsSync(path.join(__dirname, 'public', folder))) {
+            fs.mkdirSync(path.join(__dirname, 'public', folder), { recursive: true });
+        }
+
+        // Use Sharp to resize and compress to WebP
+        await sharp(req.file.buffer)
+            .resize({ width: 1080, withoutEnlargement: true }) // Max width 1080px
+            .webp({ quality: 80 }) // Convert to WebP at 80% quality
+            .toFile(outputPath);
+
+        // Attach the new filename to the request so the route can use it
+        req.processedFilename = filename;
+        next();
+    } catch (error) {
+        console.error('Image processing error:', error);
+        res.status(500).json({ error: 'Failed to process image' });
+    }
+};
 
 // Create Tables
 async function initDB() {
@@ -56,20 +75,15 @@ async function initDB() {
         await db.execute(`CREATE TABLE IF NOT EXISTS likes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, post_id INTEGER NOT NULL, UNIQUE(user_id, post_id), FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(post_id) REFERENCES posts(id) ON DELETE CASCADE)`);
         await db.execute(`CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, post_id INTEGER NOT NULL, text TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(post_id) REFERENCES posts(id) ON DELETE CASCADE)`);
         await db.execute(`CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender_id INTEGER NOT NULL, receiver_id INTEGER NOT NULL, text TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(sender_id) REFERENCES users(id), FOREIGN KEY(receiver_id) REFERENCES users(id))`);
-        
         console.log('✅ Database connected and tables ready.');
     } catch (error) { console.error('❌ Database error:', error); }
 }
 initDB();
 
-// Middleware to check for token in Cookies or Headers
 const verifyToken = (req, res, next) => {
-    let token = req.cookies.token; // Check cookies first
-    if (!token && req.headers.authorization) {
-        token = req.headers.authorization.split(' ')[1]; // Fallback to headers
-    }
+    let token = req.cookies.token;
+    if (!token && req.headers.authorization) token = req.headers.authorization.split(' ')[1];
     if (!token) return res.status(401).json({ error: 'Unauthorized' });
-
     jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
         if (err) return res.status(401).json({ error: 'Invalid token' });
         req.user = decoded;
@@ -77,12 +91,10 @@ const verifyToken = (req, res, next) => {
     });
 };
 
-// --- IMPORT ROUTES ---
-// We pass the limiter to the auth routes
 const authRoutes = require('./routes/auth')(db, authLimiter);
 app.use('/api/auth', authRoutes);
 
-// --- PROFILE ROUTES ---
+// --- PROFILE ROUTES (Updated to use Sharp) ---
 app.get('/api/profile', verifyToken, async (req, res) => {
     try {
         const rs = await db.execute({ sql: `SELECT id, username, bio, profile_pic FROM users WHERE id = ?`, args: [req.user.id] });
@@ -91,10 +103,10 @@ app.get('/api/profile', verifyToken, async (req, res) => {
     } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
-app.put('/api/profile', verifyToken, upload.single('profile_pic'), async (req, res) => {
+app.put('/api/profile', verifyToken, upload.single('profile_pic'), processImage('uploads'), async (req, res) => {
     try {
         const { bio } = req.body;
-        let profile_pic = req.file ? req.file.filename : null;
+        let profile_pic = req.processedFilename || null;
         let sql = `UPDATE users SET bio = ?`;
         let args = [bio];
         if (profile_pic) { sql += `, profile_pic = ?`; args.push(profile_pic); }
@@ -104,15 +116,16 @@ app.put('/api/profile', verifyToken, upload.single('profile_pic'), async (req, r
     } catch (err) { res.status(500).json({ error: 'Failed to update profile' }); }
 });
 
-// --- POST ROUTES ---
-app.post('/api/posts', verifyToken, upload.single('post_image'), async (req, res) => {
+// --- POST ROUTES (Updated to use Sharp) ---
+app.post('/api/posts', verifyToken, upload.single('post_image'), processImage('posts'), async (req, res) => {
     try {
-        if (!req.file) return res.status(400).json({ error: 'Image is required' });
-        await db.execute({ sql: `INSERT INTO posts (user_id, image_url, caption) VALUES (?, ?, ?)`, args: [req.user.id, req.file.filename, req.body.caption || ''] });
+        if (!req.processedFilename) return res.status(400).json({ error: 'Image is required' });
+        await db.execute({ sql: `INSERT INTO posts (user_id, image_url, caption) VALUES (?, ?, ?)`, args: [req.user.id, req.processedFilename, req.body.caption || ''] });
         res.status(201).json({ message: 'Post created' });
     } catch (err) { res.status(500).json({ error: 'Failed to create post' }); }
 });
 
+// --- LIKES & COMMENTS ---
 app.get('/api/posts', verifyToken, async (req, res) => {
     try {
         const rs = await db.execute({
@@ -168,20 +181,16 @@ app.get('/api/messages/:userId', verifyToken, async (req, res) => {
     } catch (err) { res.status(500).json({ error: 'Failed to load messages' }); }
 });
 
-// --- WEBSOCKET LOGIC ---
+// --- WEBSOCKET ---
 const connectedUsers = new Map();
 
 wss.on('connection', (ws, req) => {
-    // Read token from cookies in WebSocket handshake
     const cookieHeader = req.headers.cookie;
     if (!cookieHeader) return ws.close();
-    
     const tokenCookie = cookieHeader.split(';').find(c => c.trim().startsWith('token='));
     if (!tokenCookie) return ws.close();
-    
     const token = tokenCookie.split('=')[1];
     let userId;
-    
     try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
         userId = decoded.id;
@@ -193,28 +202,17 @@ wss.on('connection', (ws, req) => {
             const data = JSON.parse(message);
             if (data.type === 'chat') {
                 const { receiver_id, text } = data;
-                await db.execute({
-                    sql: `INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)`,
-                    args: [userId, receiver_id, text]
-                });
+                await db.execute({ sql: `INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)`, args: [userId, receiver_id, text] });
                 const receiverWs = connectedUsers.get(parseInt(receiver_id));
-                if (receiverWs && receiverWs.readyState === WebSocket.OPEN) {
-                    receiverWs.send(JSON.stringify({ type: 'new_message', sender_id: userId, text }));
-                }
+                if (receiverWs && receiverWs.readyState === WebSocket.OPEN) receiverWs.send(JSON.stringify({ type: 'new_message', sender_id: userId, text }));
                 ws.send(JSON.stringify({ type: 'message_sent', receiver_id, text }));
             }
         } catch (err) { console.error(err); }
     });
-
     ws.on('close', () => { connectedUsers.delete(userId); });
 });
 
-// Fallback
-app.use((req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+app.use((req, res) => { res.sendFile(path.join(__dirname, 'public', 'index.html')); });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-    console.log(`🚀 Server running on http://localhost:${PORT}`);
-});
+server.listen(PORT, () => { console.log(`🚀 Server running on http://localhost:${PORT}`); });
