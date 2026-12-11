@@ -37,7 +37,10 @@
             <h2>Chat</h2>
             <div class="nav-links">
                 <button onclick="switchView('feed')" class="nav-btn">Feed</button>
-                <button onclick="switchView('messages')" class="nav-btn">Messages</button>
+                <!-- ADDED: Notification Badge -->
+                <button onclick="switchView('messages')" class="nav-btn">
+                    Messages <span id="notif-badge" class="notif-badge hidden">0</span>
+                </button>
                 <button onclick="switchView('profile')" class="nav-btn">Profile</button>
                 <button onclick="logout()" class="btn-logout">Log Out</button>
             </div>
@@ -84,9 +87,7 @@
                 <!-- Sidebar (User List) -->
                 <div class="chat-sidebar">
                     <h3>Contacts</h3>
-                    <div id="user-list" class="user-list">
-                        <!-- Users load here -->
-                    </div>
+                    <div id="user-list" class="user-list"></div>
                 </div>
                 <!-- Chat Window -->
                 <div class="chat-window">

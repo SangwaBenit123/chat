@@ -6,6 +6,7 @@ let currentPostIdForComments = null;
 let socket;
 let currentChatUserId = null;
 let currentUserId = null;
+let unreadCount = 0;
 
 document.addEventListener('DOMContentLoaded', () => {
     const token = localStorage.getItem('insta_token');
@@ -78,7 +79,8 @@ function showFeed() {
     document.getElementById('auth-screen').classList.add('hidden');
     document.getElementById('feed-screen').classList.remove('hidden');
     document.body.classList.add('dark-mode');
-    initWebSocket(); // Initialize WebSocket on login
+    initWebSocket();
+    loadProfile(); 
 }
 
 function logout() {
@@ -105,6 +107,10 @@ function switchView(view) {
     } else if (view === 'messages') {
         document.getElementById('messages-view').classList.remove('hidden');
         loadUsers();
+        
+        // Clear notification badge when going to messages
+        unreadCount = 0;
+        document.getElementById('notif-badge').classList.add('hidden');
     }
 }
 
@@ -115,7 +121,7 @@ async function loadProfile() {
         const res = await fetch('/api/profile', { headers: { 'Authorization': `Bearer ${token}` } });
         const data = await res.json();
         if (res.ok) {
-            currentUserId = data.id; // Save our own ID for chat logic
+            currentUserId = data.id;
             document.getElementById('profile-username').innerText = `@${data.username}`;
             document.getElementById('profile-bio').innerText = data.bio || 'No bio yet.';
             document.getElementById('edit-bio').value = data.bio || '';
@@ -264,6 +270,12 @@ function initWebSocket() {
             // If we are currently chatting with the person who sent it
             if (currentChatUserId === data.sender_id) {
                 appendMessage(data.text, 'received');
+            } else {
+                // If we are NOT in their chat, show the notification badge
+                unreadCount++;
+                const badge = document.getElementById('notif-badge');
+                badge.innerText = unreadCount;
+                badge.classList.remove('hidden');
             }
         }
     };
@@ -276,52 +288,68 @@ async function loadUsers() {
     const list = document.getElementById('user-list');
     list.innerHTML = '<p>Loading contacts...</p>';
     
-    const res = await fetch('/api/users', { headers: { 'Authorization': `Bearer ${token}` } });
-    const users = await res.json();
-    
-    list.innerHTML = '';
-    users.forEach(user => {
-        const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
-        list.innerHTML += `
-            <div class="user-item" onclick="openChat(${user.id}, '${user.username}')" id="user-item-${user.id}">
-                <img src="${pic}" class="avatar" alt="Profile">
-                <span>@${user.username}</span>
-            </div>
-        `;
-    });
+    try {
+        const res = await fetch('/api/users', { headers: { 'Authorization': `Bearer ${token}` } });
+        if (!res.ok) throw new Error('Failed to fetch users');
+        
+        const users = await res.json();
+        
+        list.innerHTML = '';
+        if (users.length === 0) {
+            list.innerHTML = '<p style="padding:15px; color:#888;">No other users found.</p>';
+            return;
+        }
+        
+        users.forEach(user => {
+            const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
+            list.innerHTML += `
+                <div class="user-item" onclick="openChat(${user.id}, '${user.username}')" id="user-item-${user.id}">
+                    <img src="${pic}" class="avatar" alt="Profile">
+                    <span>@${user.username}</span>
+                </div>
+            `;
+        });
+    } catch (err) {
+        list.innerHTML = `<p style="padding:15px; color:red;">${err.message}</p>`;
+    }
 }
 
 async function openChat(userId, username) {
     currentChatUserId = userId;
     
-    // Highlight selected user in sidebar
     document.querySelectorAll('.user-item').forEach(el => el.classList.remove('active'));
-    document.getElementById(`user-item-${userId}`).classList.add('active');
+    const activeItem = document.getElementById(`user-item-${userId}`);
+    if(activeItem) activeItem.classList.add('active');
 
-    // Setup Chat Header
     document.getElementById('chat-header').innerText = `Chatting with @${username}`;
     document.getElementById('chat-form').classList.remove('hidden');
 
-    // Load History
+    // Clear notification badge when opening a chat
+    unreadCount = 0;
+    document.getElementById('notif-badge').classList.add('hidden');
+
     const token = localStorage.getItem('insta_token');
     const history = document.getElementById('chat-history');
     history.innerHTML = '<p>Loading...</p>';
 
-    const res = await fetch(`/api/messages/${userId}`, { headers: { 'Authorization': `Bearer ${token}` } });
-    const messages = await res.json();
-    
-    history.innerHTML = '';
-    messages.forEach(msg => {
-        // If I sent it, show on right. If they sent it, show on left.
-        const type = msg.sender_id == currentUserId ? 'sent' : 'received';
-        appendMessage(msg.text, type);
-    });
+    try {
+        const res = await fetch(`/api/messages/${userId}`, { headers: { 'Authorization': `Bearer ${token}` } });
+        const messages = await res.json();
+        
+        history.innerHTML = '';
+        messages.forEach(msg => {
+            const type = msg.sender_id == currentUserId ? 'sent' : 'received';
+            appendMessage(msg.text, type);
+        });
+    } catch (err) {
+        history.innerHTML = '<p>Error loading messages.</p>';
+    }
 }
 
 function appendMessage(text, type) {
     const history = document.getElementById('chat-history');
     history.innerHTML += `<div class="message-bubble ${type}">${text}</div>`;
-    history.scrollTop = history.scrollHeight; // Auto-scroll to bottom
+    history.scrollTop = history.scrollHeight;
 }
 
 function sendMessage(e) {
@@ -330,7 +358,6 @@ function sendMessage(e) {
     const text = input.value;
     if (!text || !socket) return;
 
-    // Send via WebSocket
     socket.send(JSON.stringify({
         type: 'chat',
         receiver_id: currentChatUserId,

@@ -21,8 +21,12 @@ input:focus { outline: none; border-color: #a8a8a8; }
 .navbar { background: white; border-bottom: 1px solid #dbdbdb; padding: 15px 20px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 100; }
 .btn-logout { background: none; border: none; color: #ed4956; font-weight: bold; cursor: pointer; font-size: 14px; }
 .nav-links { display: flex; align-items: center; gap: 20px; }
-.nav-btn { background: none; border: none; color: #262626; font-size: 14px; font-weight: bold; cursor: pointer; }
+.nav-btn { background: none; border: none; color: #262626; font-size: 14px; font-weight: bold; cursor: pointer; position: relative; }
 .nav-btn:hover { color: #0095f6; }
+
+/* Notification Badge */
+.notif-badge { background-color: #ed4956; color: white; font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 10px; margin-left: 5px; position: absolute; top: -8px; right: -15px; border: 2px solid #000; }
+
 .feed-container { max-width: 600px; margin: 20px auto; width: 100%; padding-bottom: 50px; }
 
 /* Create Post Box */
