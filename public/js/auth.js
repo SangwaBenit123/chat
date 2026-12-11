@@ -11,7 +11,6 @@ document.addEventListener('DOMContentLoaded', () => {
     showFeed();
 });
 
-// --- TOAST NOTIFICATIONS ---
 function showToast(message, type = 'info') {
     const container = document.getElementById('toast-container');
     const toast = document.createElement('div');
@@ -21,7 +20,6 @@ function showToast(message, type = 'info') {
     setTimeout(() => { toast.remove(); }, 3000);
 }
 
-// --- LOADING BUTTON HELPER ---
 function setLoading(btnId, isLoading, text = 'Loading...') {
     const btn = document.getElementById(btnId);
     if (!btn) return;
@@ -133,7 +131,6 @@ async function logout() {
     document.body.classList.remove('dark-mode');
 }
 
-// --- VIEW LOGIC ---
 function switchView(view) {
     document.getElementById('profile-view').classList.add('hidden');
     document.getElementById('feed-view').classList.add('hidden');
@@ -153,7 +150,6 @@ function switchView(view) {
     }
 }
 
-// --- PROFILE LOGIC ---
 async function loadProfile() {
     try {
         const res = await fetch('/api/profile', { credentials: 'include' });
@@ -198,7 +194,6 @@ async function updateProfile(e) {
     }
 }
 
-// --- FEED & POSTS LOGIC ---
 async function createPost(e) {
     e.preventDefault();
     const imageInput = document.getElementById('post-image');
@@ -232,7 +227,6 @@ async function createPost(e) {
 
 async function loadFeed() {
     const feedContainer = document.getElementById('feed-posts');
-    // SKELETON LOADER
     feedContainer.innerHTML = `
         <div class="skeleton"></div>
         <div class="skeleton"></div>
@@ -241,11 +235,24 @@ async function loadFeed() {
     try {
         const res = await fetch('/api/posts', { credentials: 'include' });
         const posts = await res.json();
-        feedContainer.innerHTML = '';
+        
         if (posts.length === 0) {
-            feedContainer.innerHTML = '<p style="text-align:center; color:#888; margin-top:20px;">No posts yet. Be the first to post!</p>';
+            // NEW EMPTY STATE
+            feedContainer.innerHTML = `
+                <div class="empty-state">
+                    <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                        <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                        <polyline points="21 15 16 10 5 21"></polyline>
+                    </svg>
+                    <h3>No posts yet</h3>
+                    <p>When you create a post, it will appear here.</p>
+                </div>
+            `;
             return;
         }
+
+        feedContainer.innerHTML = '';
 
         posts.forEach(post => {
             const profilePic = post.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${post.profile_pic}`;
@@ -254,10 +261,10 @@ async function loadFeed() {
             feedContainer.innerHTML += `
                 <div class="post-card">
                     <div class="post-header">
-                        <img src="${profilePic}" class="avatar" alt="Profile">
+                        <img src="${profilePic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
                         <div><h4>@${post.username}</h4><span style="font-size: 11px; color: #888;">${new Date(post.created_at).toLocaleString()}</span></div>
                     </div>
-                    <img src="/posts/${post.image_url}" class="post-image" alt="Post">
+                    <img src="/posts/${post.image_url}" class="post-image" alt="Post" onerror="this.src='https://via.placeholder.com/400x400?text=Image+Unavailable'">
                     <div class="post-actions">
                         <button class="action-btn ${likeClass}" onclick="toggleLike(${post.id})">❤️ ${post.like_count}</button>
                         <button class="action-btn" onclick="openComments(${post.id})">💬 ${post.comment_count}</button>
@@ -266,7 +273,14 @@ async function loadFeed() {
                 </div>
             `;
         });
-    } catch (err) { feedContainer.innerHTML = `<p class="error-text" style="text-align:center;">${err.message}</p>`; }
+    } catch (err) { 
+        feedContainer.innerHTML = `
+            <div class="empty-state">
+                <h3>Connection Error</h3>
+                <p>Could not load feed. Please check your internet connection.</p>
+            </div>
+        `; 
+    }
 }
 
 async function toggleLike(postId) {
@@ -287,7 +301,7 @@ function closeComments() {
 
 async function loadComments(postId) {
     const list = document.getElementById('comments-list');
-    list.innerHTML = '<p>Loading...</p>';
+    list.innerHTML = '<p style="color:#888;">Loading...</p>';
     const res = await fetch(`/api/posts/${postId}/comments`);
     const comments = await res.json();
     list.innerHTML = '';
@@ -313,7 +327,6 @@ async function submitComment(e) {
     }
 }
 
-// --- CHAT & WEBSOCKET LOGIC ---
 function initWebSocket() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(`${protocol}//${window.location.host}`);
@@ -330,7 +343,7 @@ function initWebSocket() {
                 const badge = document.getElementById('notif-badge');
                 badge.innerText = unreadCount;
                 badge.classList.remove('hidden');
-                showToast('New message received!', 'info'); // Show a toast for new messages!
+                showToast('New message received!', 'info');
             }
         }
     };
@@ -348,7 +361,11 @@ async function loadUsers() {
         const users = await res.json();
         list.innerHTML = '';
         if (users.length === 0) {
-            list.innerHTML = '<p style="padding:15px; color:#888;">No other users found.</p>';
+            list.innerHTML = `
+                <div class="empty-state" style="padding:20px;">
+                    <p>No other users found.</p>
+                </div>
+            `;
             return;
         }
         
@@ -356,7 +373,7 @@ async function loadUsers() {
             const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
             list.innerHTML += `
                 <div class="user-item" onclick="openChat(${user.id}, '${user.username}')" id="user-item-${user.id}">
-                    <img src="${pic}" class="avatar" alt="Profile">
+                    <img src="${pic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
                     <span>@${user.username}</span>
                 </div>
             `;
@@ -377,17 +394,20 @@ async function openChat(userId, username) {
     document.getElementById('notif-badge').classList.add('hidden');
 
     const history = document.getElementById('chat-history');
-    history.innerHTML = '<p>Loading...</p>';
+    history.innerHTML = '<p style="color:#888; text-align:center;">Loading messages...</p>';
 
     try {
         const res = await fetch(`/api/messages/${userId}`, { credentials: 'include' });
         const messages = await res.json();
         history.innerHTML = '';
+        if (messages.length === 0) {
+             history.innerHTML = '<p style="color:#888; text-align:center;">No messages yet. Say hi!</p>';
+        }
         messages.forEach(msg => {
             const type = msg.sender_id == currentUserId ? 'sent' : 'received';
             appendMessage(msg.text, type);
         });
-    } catch (err) { history.innerHTML = '<p>Error loading messages.</p>'; }
+    } catch (err) { history.innerHTML = '<p style="color:red; text-align:center;">Error loading messages.</p>'; }
 }
 
 function appendMessage(text, type) {

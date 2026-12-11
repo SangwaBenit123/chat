@@ -59,7 +59,7 @@
             <!-- Profile View -->
             <div id="profile-view" class="hidden">
                 <div class="profile-header">
-                    <img id="profile-img" src="/uploads/default.png" alt="Profile Picture" class="avatar">
+                    <img id="profile-img" src="/uploads/default.png" alt="Profile Picture" class="avatar" onerror="this.src='https://via.placeholder.com/150'">
                     <div class="profile-info">
                         <h2 id="profile-username">username</h2>
                         <p id="profile-bio">New user on the platform!</p>
@@ -88,6 +88,7 @@
                         <button type="submit" class="btn-primary" id="post-btn" style="width: 150px;">Post</button>
                     </form>
                 </div>
+                <!-- Added ID here for the Empty State -->
                 <div id="feed-posts"></div>
             </div>
 
@@ -122,9 +123,7 @@
         </div>
     </div>
 
-    <!-- TOAST NOTIFICATION CONTAINER -->
     <div id="toast-container" class="toast-container"></div>
-
     <script src="/js/auth.js"></script>
 </body>
 </html>
