@@ -1,3 +1,4 @@
+require('dns').setServers(['8.8.8.8', '8.8.4.4']);
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
@@ -83,12 +84,21 @@ async function initDB() {
             FOREIGN KEY(receiver_id) REFERENCES users(id)
         )`);
 
-        // Migration: ensure 'delivered' column exists on older databases
-        try {
-            await db.execute(`ALTER TABLE messages ADD COLUMN delivered INTEGER DEFAULT 0`);
-            console.log('🔧 Added delivered column to messages');
-        } catch (e) {
-            // Column already exists — ignore
+        // --- Migrations: add any missing columns to older tables ---
+        const columnMigrations = [
+            ['messages', 'reply_to_id',    'INTEGER'],
+            ['messages', 'reply_to_text',  'TEXT'],
+            ['messages', 'is_deleted',     'INTEGER DEFAULT 0'],
+            ['messages', 'reaction',       'TEXT'],
+            ['messages', 'delivered',      'INTEGER DEFAULT 0'],
+        ];
+        for (const [table, column, type] of columnMigrations) {
+            try {
+                await db.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+                console.log(`🔧 Added ${column} column to ${table}`);
+            } catch (e) {
+                // Column already exists — safe to ignore
+            }
         }
 
         console.log('✅ Database connected and tables ready.');
