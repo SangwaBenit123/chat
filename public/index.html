@@ -4,12 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chat</title>
-    <!-- PWA Links -->
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#0095f6">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    
     <link rel="icon" type="image/svg+xml" href="/logo.svg">
     <link rel="stylesheet" href="/css/style.css">
 </head>
@@ -62,7 +58,6 @@
         </nav>
         
         <div class="feed-container">
-            <!-- Profile View -->
             <div id="profile-view" class="hidden">
                 <div class="profile-header">
                     <img id="profile-img" src="/uploads/default.png" alt="Profile Picture" class="avatar" onerror="this.src='https://via.placeholder.com/150'">
@@ -84,7 +79,6 @@
                 </div>
             </div>
 
-            <!-- Feed View -->
             <div id="feed-view">
                 <div class="create-post-box">
                     <h3>Create a Post</h3>
@@ -97,7 +91,6 @@
                 <div id="feed-posts"></div>
             </div>
 
-            <!-- Messages View -->
             <div id="messages-view" class="hidden chat-layout">
                 <div class="chat-sidebar">
                     <h3>Contacts</h3>
@@ -106,12 +99,47 @@
                 <div class="chat-window">
                     <div class="chat-header" id="chat-header">Select a user to start chatting</div>
                     <div class="chat-history" id="chat-history"></div>
+                    
+                    <div id="reply-preview" class="reply-preview hidden">
+                        <div>
+                            <span style="font-size: 11px; color: #0095f6; font-weight: bold;" id="reply-user">Replying to</span>
+                            <p id="reply-text" style="font-size: 12px; color: #ccc; margin: 2px 0 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></p>
+                        </div>
+                        <button onclick="cancelReply()" style="background:none; border:none; color:#ed4956; font-weight:bold; cursor:pointer;">✕</button>
+                    </div>
+
                     <form id="chat-form" class="chat-input-form hidden" onsubmit="sendMessage(event)">
                         <input type="text" id="chat-input" placeholder="Type a message..." required>
                         <button type="submit" class="btn-primary" style="width: 80px; margin: 0;">Send</button>
                     </form>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- ACTION POPUP (Edit/Delete/React/Forward/Reply) -->
+    <div id="action-modal" class="modal hidden" onclick="closeActionModal(event)">
+        <div class="action-menu" onclick="event.stopPropagation()">
+            <div class="reaction-bar">
+                <span onclick="sendReaction('👍')">👍</span>
+                <span onclick="sendReaction('❤️')">❤️</span>
+                <span onclick="sendReaction('😂')">😂</span>
+                <span onclick="sendReaction('😮')">😮</span>
+                <span onclick="sendReaction('😢')">😢</span>
+            </div>
+            <button id="btn-reply" onclick="triggerReply()" class="action-item">Reply</button>
+            <button id="btn-edit" onclick="triggerEdit()" class="action-item">Edit</button>
+            <button onclick="triggerForward()" class="action-item">Forward</button>
+            <button id="btn-delete" onclick="triggerDelete()" class="action-item text-red">Delete</button>
+        </div>
+    </div>
+
+    <!-- FORWARD MODAL -->
+    <div id="forward-modal" class="modal hidden" onclick="closeForwardModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()">
+            <span class="close-btn" onclick="closeForwardModal(event)">&times;</span>
+            <h3>Forward Message</h3>
+            <div id="forward-user-list" style="margin-top: 15px; max-height: 300px; overflow-y: auto;"></div>
         </div>
     </div>
 
@@ -129,16 +157,11 @@
     </div>
 
     <div id="toast-container" class="toast-container"></div>
-    
     <script src="/js/auth.js"></script>
-    
-    <!-- Register Service Worker -->
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw.js')
-                    .then(reg => console.log('Service Worker registered'))
-                    .catch(err => console.log('Service Worker failed', err));
+                navigator.serviceWorker.register('/sw.js');
             });
         }
     </script>
