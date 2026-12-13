@@ -24,10 +24,10 @@ module.exports = (db, authLimiter) => {
         try {
             const rs = await db.execute({ sql: `SELECT * FROM users WHERE username = ?`, args: [username] });
             const user = rs.rows[0];
-            if (!user) return res.status(400).json({ error: 'Invalid credentials' });
+            if (!user) return res.status(400).json({ error: 'Invalid username or password' });
             
             const validPassword = await bcrypt.compare(password, user.password);
-            if (!validPassword) return res.status(400).json({ error: 'Invalid credentials' });
+            if (!validPassword) return res.status(400).json({ error: 'Invalid username or password' });
             
             const token = jwt.sign({ id: user.id, username: user.username }, process.env.JWT_SECRET, { expiresIn: '7d' });
             
