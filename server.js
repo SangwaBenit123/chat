@@ -67,8 +67,7 @@ async function initDB() {
         await db.execute(`CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, image_url TEXT NOT NULL, caption TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(user_id) REFERENCES users(id))`);
         await db.execute(`CREATE TABLE IF NOT EXISTS likes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, post_id INTEGER NOT NULL, UNIQUE(user_id, post_id), FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(post_id) REFERENCES posts(id) ON DELETE CASCADE)`);
         await db.execute(`CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, post_id INTEGER NOT NULL, text TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(post_id) REFERENCES posts(id) ON DELETE CASCADE)`);
-        
-        // UPDATED MESSAGES TABLE
+
         await db.execute(`CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT, 
             sender_id INTEGER NOT NULL, 
@@ -78,11 +77,20 @@ async function initDB() {
             reply_to_text TEXT,
             is_deleted INTEGER DEFAULT 0,
             reaction TEXT,
+            delivered INTEGER DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP, 
             FOREIGN KEY(sender_id) REFERENCES users(id), 
             FOREIGN KEY(receiver_id) REFERENCES users(id)
         )`);
-        
+
+        // Migration: ensure 'delivered' column exists on older databases
+        try {
+            await db.execute(`ALTER TABLE messages ADD COLUMN delivered INTEGER DEFAULT 0`);
+            console.log('🔧 Added delivered column to messages');
+        } catch (e) {
+            // Column already exists — ignore
+        }
+
         console.log('✅ Database connected and tables ready.');
     } catch (error) { console.error('❌ Database error:', error); }
 }
@@ -191,7 +199,7 @@ app.get('/api/messages/:userId', verifyToken, async (req, res) => {
 // --- WEBSOCKET ---
 const connectedUsers = new Map();
 
-wss.on('connection', (ws, req) => {
+wss.on('connection', async (ws, req) => {
     const cookieHeader = req.headers.cookie;
     if (!cookieHeader) return ws.close();
     const tokenCookie = cookieHeader.split(';').find(c => c.trim().startsWith('token='));
@@ -204,39 +212,72 @@ wss.on('connection', (ws, req) => {
         connectedUsers.set(userId, ws);
     } catch (err) { return ws.close(); }
 
+    // Flush any undelivered messages that arrived while this user was offline
+    try {
+        const pending = await db.execute({
+            sql: `SELECT * FROM messages WHERE receiver_id = ? AND delivered = 0 AND is_deleted = 0 ORDER BY created_at ASC`,
+            args: [userId]
+        });
+        for (const m of pending.rows) {
+            if (ws.readyState !== WebSocket.OPEN) break;
+            ws.send(JSON.stringify({
+                type: 'new_message',
+                id: m.id,
+                sender_id: m.sender_id,
+                text: m.text,
+                reply_to_id: m.reply_to_id,
+                reply_to_text: m.reply_to_text,
+                is_deleted: m.is_deleted,
+                reaction: m.reaction
+            }));
+            await db.execute({ sql: `UPDATE messages SET delivered = 1 WHERE id = ?`, args: [m.id] });
+        }
+        if (pending.rows.length > 0) console.log(`📬 Flushed ${pending.rows.length} pending messages to user ${userId}`);
+    } catch (e) { console.error('Pending flush error:', e); }
+
     ws.on('message', async (message) => {
         try {
             const data = JSON.parse(message);
-            
+
             if (data.type === 'chat') {
                 const { receiver_id, text, reply_to_id, reply_to_text } = data;
-                const result = await db.execute({ 
-                    sql: `INSERT INTO messages (sender_id, receiver_id, text, reply_to_id, reply_to_text) VALUES (?, ?, ?, ?, ?)`, 
-                    args: [userId, receiver_id, text, reply_to_id || null, reply_to_text || null] 
+                const result = await db.execute({
+                    sql: `INSERT INTO messages (sender_id, receiver_id, text, reply_to_id, reply_to_text, delivered) VALUES (?, ?, ?, ?, ?, 0)`,
+                    args: [userId, receiver_id, text, reply_to_id || null, reply_to_text || null]
                 });
                 const newId = Number(result.lastInsertRowid);
-                
-                const messagePayload = { 
-                    type: 'new_message', 
+
+                const messagePayload = {
+                    type: 'new_message',
                     id: newId,
-                    sender_id: userId, 
-                    text, 
-                    reply_to_id, 
-                    reply_to_text,
+                    sender_id: userId,
+                    text,
+                    reply_to_id: reply_to_id || null,
+                    reply_to_text: reply_to_text || null,
                     is_deleted: 0,
                     reaction: null
                 };
 
                 const receiverWs = connectedUsers.get(parseInt(receiver_id));
+                let delivered = false;
                 if (receiverWs && receiverWs.readyState === WebSocket.OPEN) {
                     receiverWs.send(JSON.stringify(messagePayload));
+                    delivered = true;
+                    await db.execute({ sql: `UPDATE messages SET delivered = 1 WHERE id = ?`, args: [newId] });
                 }
-                ws.send(JSON.stringify({ type: 'message_sent', ...messagePayload, receiver_id }));
+
+                // Send confirmation to sender with real id + delivery status
+                ws.send(JSON.stringify({
+                    type: 'message_sent',
+                    ...messagePayload,
+                    receiver_id,
+                    delivered
+                }));
 
             } else if (data.type === 'edit') {
                 const { message_id, new_text } = data;
                 await db.execute({ sql: `UPDATE messages SET text = ? WHERE id = ? AND sender_id = ?`, args: [new_text, message_id, userId] });
-                
+
                 const msgRs = await db.execute({ sql: `SELECT receiver_id FROM messages WHERE id = ?`, args: [message_id] });
                 if (msgRs.rows.length > 0) {
                     const receiverWs = connectedUsers.get(Number(msgRs.rows[0].receiver_id));
@@ -247,7 +288,7 @@ wss.on('connection', (ws, req) => {
             } else if (data.type === 'delete') {
                 const { message_id } = data;
                 await db.execute({ sql: `UPDATE messages SET is_deleted = 1, text = 'This message was deleted' WHERE id = ? AND sender_id = ?`, args: [message_id, userId] });
-                
+
                 const msgRs = await db.execute({ sql: `SELECT receiver_id FROM messages WHERE id = ?`, args: [message_id] });
                 if (msgRs.rows.length > 0) {
                     const receiverWs = connectedUsers.get(Number(msgRs.rows[0].receiver_id));
@@ -258,30 +299,37 @@ wss.on('connection', (ws, req) => {
             } else if (data.type === 'react') {
                 const { message_id, reaction } = data;
                 await db.execute({ sql: `UPDATE messages SET reaction = ? WHERE id = ?`, args: [reaction, message_id] });
-                
+
                 const msgRs = await db.execute({ sql: `SELECT sender_id, receiver_id FROM messages WHERE id = ?`, args: [message_id] });
                 if (msgRs.rows.length > 0) {
                     const row = msgRs.rows[0];
-                    const otherId = row.sender_id === userId ? row.receiver_id : row.sender_id;
-                    const otherWs = connectedUsers.get(Number(otherId));
-                    if (otherWs) otherWs.send(JSON.stringify({ type: 'message_reacted', message_id, reaction }));
-                }
-                ws.send(JSON.stringify({ type: 'message_reacted', message_id, reaction }));
+                    const payload = { type: 'message_reacted', message_id, reaction };
 
+                    const senderWs = connectedUsers.get(Number(row.sender_id));
+                    if (senderWs && senderWs.readyState === WebSocket.OPEN) senderWs.send(JSON.stringify(payload));
+
+                    const receiverWs = connectedUsers.get(Number(row.receiver_id));
+                    if (receiverWs && receiverWs.readyState === WebSocket.OPEN) receiverWs.send(JSON.stringify(payload));
+                }
             } else if (data.type === 'forward') {
                 const { message_id, target_user_id } = data;
                 const msgRs = await db.execute({ sql: `SELECT text FROM messages WHERE id = ?`, args: [message_id] });
                 if (msgRs.rows.length > 0) {
                     const text = msgRs.rows[0].text;
-                    const result = await db.execute({ 
-                        sql: `INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)`, 
-                        args: [userId, target_user_id, text] 
+                    const result = await db.execute({
+                        sql: `INSERT INTO messages (sender_id, receiver_id, text, delivered) VALUES (?, ?, ?, 0)`,
+                        args: [userId, target_user_id, text]
                     });
                     const newId = Number(result.lastInsertRowid);
+
                     const targetWs = connectedUsers.get(Number(target_user_id));
-                    if (targetWs) {
-                        targetWs.send(JSON.stringify({ type: 'new_message', id: newId, sender_id: userId, text, is_deleted: 0, reaction: null }));
+                    let delivered = false;
+                    if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+                        targetWs.send(JSON.stringify({ type: 'new_message', id: newId, sender_id: userId, text, reply_to_id: null, reply_to_text: null, is_deleted: 0, reaction: null }));
+                        delivered = true;
+                        await db.execute({ sql: `UPDATE messages SET delivered = 1 WHERE id = ?`, args: [newId] });
                     }
+                    ws.send(JSON.stringify({ type: 'message_sent', id: newId, sender_id: userId, text, reply_to_id: null, reply_to_text: null, is_deleted: 0, reaction: null, receiver_id: target_user_id, delivered }));
                 }
             }
         } catch (err) { console.error(err); }

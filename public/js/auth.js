@@ -52,6 +52,13 @@ function setLoading(btnId, isLoading, text = 'Loading...') {
     }
 }
 
+function escapeHtml(text) {
+    if (!text) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
 function toggleAuthMode() {
     isLoginMode = !isLoginMode;
     document.getElementById('login-form').classList.toggle('hidden');
@@ -91,8 +98,8 @@ async function handleLogin(e) {
         showToast('Login successful', 'success');
         showFeed();
         switchView('feed');
-    } catch (err) { 
-        showError(err.message); 
+    } catch (err) {
+        showError(err.message);
         setLoading('login-btn', false);
     }
 }
@@ -116,8 +123,8 @@ async function handleRegister(e) {
 
         showToast('Account created successfully!', 'success');
         toggleAuthMode();
-    } catch (err) { 
-        showError(err.message); 
+    } catch (err) {
+        showError(err.message);
     } finally {
         setLoading('reg-btn', false);
     }
@@ -128,8 +135,9 @@ async function showFeed() {
     document.getElementById('feed-screen').classList.remove('hidden');
     document.body.classList.add('dark-mode');
     window.scrollTo(0, 0);
-    
+
     await loadProfile();
+    await requestNotificationPermission();
     initWebSocket();
 }
 
@@ -189,14 +197,14 @@ async function updateProfile(e) {
             credentials: 'include',
             body: formData
         });
-        if (res.ok) { 
-            showToast('Profile updated successfully!', 'success'); 
-            loadProfile(); 
+        if (res.ok) {
+            showToast('Profile updated successfully!', 'success');
+            loadProfile();
         } else {
             throw new Error('Failed to update profile');
         }
-    } catch (err) { 
-        showToast(err.message, 'error'); 
+    } catch (err) {
+        showToast(err.message, 'error');
     } finally {
         setLoading('profile-save-btn', false);
     }
@@ -208,7 +216,7 @@ async function createPost(e) {
     const caption = document.getElementById('post-caption').value;
 
     if (!imageInput.files[0]) return showToast('Please select an image', 'error');
-    
+
     setLoading('post-btn', true, 'Posting...');
     const formData = new FormData();
     formData.append('post_image', imageInput.files[0]);
@@ -221,13 +229,13 @@ async function createPost(e) {
             body: formData
         });
         if (!res.ok) throw new Error('Failed to post');
-        
+
         imageInput.value = '';
         document.getElementById('post-caption').value = '';
         showToast('Post created!', 'success');
         loadFeed();
-    } catch (err) { 
-        showToast(err.message, 'error'); 
+    } catch (err) {
+        showToast(err.message, 'error');
     } finally {
         setLoading('post-btn', false);
     }
@@ -240,7 +248,7 @@ async function loadFeed() {
     try {
         const res = await fetch('/api/posts', { credentials: 'include' });
         const posts = await res.json();
-        
+
         if (posts.length === 0) {
             feedContainer.innerHTML = `<div class="empty-state"><h3>No posts yet</h3></div>`;
             return;
@@ -313,16 +321,33 @@ async function submitComment(e) {
     }
 }
 
+// --- NOTIFICATIONS ---
+async function requestNotificationPermission() {
+    if (!('Notification' in window)) return;
+    if (Notification.permission === 'default') {
+        try { await Notification.requestPermission(); } catch (e) { /* ignore */ }
+    }
+}
+
+function pushNotification(title, body) {
+    if (!('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    if (document.visibilityState === 'visible') return; // tab is focused → skip
+    try {
+        new Notification(title, { body, icon: '/logo.svg' });
+    } catch (e) { /* ignore */ }
+}
+
 // --- CHAT & WEBSOCKET LOGIC ---
 function initWebSocket() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(`${protocol}//${window.location.host}`);
 
     socket.onopen = () => console.log('WebSocket connected');
-    
+
     socket.onmessage = (event) => {
         const data = JSON.parse(event.data);
-        
+
         if (data.type === 'new_message') {
             if (currentChatUserId === data.sender_id) {
                 appendMessage(data.text, 'received', data.reply_to_text, data.id, data.reaction, data.is_deleted);
@@ -332,18 +357,28 @@ function initWebSocket() {
                 badge.innerText = unreadCount;
                 badge.classList.remove('hidden');
                 showToast('New message received!', 'info');
+                pushNotification('New message', data.text);
             }
         } else if (data.type === 'message_sent') {
-            // Handled locally during send
+            // Server confirmed the message was saved — append with real ID
+            if (currentChatUserId === data.receiver_id) {
+                appendMessage(data.text, 'sent', data.reply_to_text, data.id, data.reaction, data.is_deleted);
+                if (data.delivered) {
+                    const bubble = document.getElementById(`bubble-${data.id}`);
+                    if (bubble) bubble.dataset.delivered = 'true';
+                }
+            }
         } else if (data.type === 'message_edited') {
             const bubble = document.getElementById(`text-${data.message_id}`);
-            if (bubble) bubble.innerHTML = data.new_text; 
+            if (bubble) bubble.innerHTML = escapeHtml(data.new_text);
         } else if (data.type === 'message_deleted') {
             const bubble = document.getElementById(`bubble-${data.message_id}`);
             if (bubble) {
                 bubble.innerText = 'This message was deleted';
                 bubble.classList.add('deleted');
             }
+            const textDiv = document.getElementById(`text-${data.message_id}`);
+            if (textDiv) textDiv.innerText = 'This message was deleted';
         } else if (data.type === 'message_reacted') {
             const badge = document.getElementById(`reaction-${data.message_id}`);
             if (badge) {
@@ -362,23 +397,23 @@ function initWebSocket() {
 async function loadUsers() {
     const list = document.getElementById('user-list');
     list.innerHTML = '<p>Loading contacts...</p>';
-    
+
     try {
         const res = await fetch('/api/users', { credentials: 'include' });
         if (!res.ok) throw new Error('Failed to fetch users');
-        
-        usersList = await res.json(); 
-        
+
+        usersList = await res.json();
+
         list.innerHTML = '';
         if (usersList.length === 0) {
             list.innerHTML = `<div class="empty-state" style="padding:20px;"><p>No other users found.</p></div>`;
             return;
         }
-        
+
         usersList.forEach(user => {
             const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
             list.innerHTML += `
-                <div class="user-item" onclick="openChat(${user.id}, '${user.username}')" id="user-item-${user.id}">
+                <div class="user-item" onclick="openChat(${user.id}, '${escapeHtml(user.username)}')" id="user-item-${user.id}">
                     <img src="${pic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
                     <span>@${user.username}</span>
                 </div>
@@ -391,11 +426,11 @@ async function openChat(userId, username) {
     currentChatUserId = userId;
     document.querySelectorAll('.user-item').forEach(el => el.classList.remove('active'));
     const activeItem = document.getElementById(`user-item-${userId}`);
-    if(activeItem) activeItem.classList.add('active');
+    if (activeItem) activeItem.classList.add('active');
 
     document.getElementById('chat-header').innerText = `Chatting with @${username}`;
     document.getElementById('chat-form').classList.remove('hidden');
-    
+
     cancelReply();
     unreadCount = 0;
     document.getElementById('notif-badge').classList.add('hidden');
@@ -408,7 +443,7 @@ async function openChat(userId, username) {
         const messages = await res.json();
         history.innerHTML = '';
         if (messages.length === 0) {
-             history.innerHTML = '<p style="color:#888; text-align:center;">No messages yet. Say hi!</p>';
+            history.innerHTML = '<p style="color:#888; text-align:center;">No messages yet. Say hi!</p>';
         }
         messages.forEach(msg => {
             const type = msg.sender_id == currentUserId ? 'sent' : 'received';
@@ -417,24 +452,25 @@ async function openChat(userId, username) {
     } catch (err) { history.innerHTML = '<p style="color:red; text-align:center;">Error loading messages.</p>'; }
 }
 
-// --- NEW ADVANCED MESSAGE LOGIC ---
+// --- MESSAGE RENDERING ---
 function appendMessage(text, type, replyToText = null, msgId = null, reaction = null, isDeleted = 0) {
     const history = document.getElementById('chat-history');
-    
+
     let quotedHtml = '';
     if (replyToText) {
-        quotedHtml = `<div class="quoted-message">${replyToText}</div>`;
+        quotedHtml = `<div class="quoted-message">${escapeHtml(replyToText)}</div>`;
     }
 
     const deletedClass = isDeleted ? 'deleted' : '';
-    const displayText = isDeleted ? 'This message was deleted' : text;
-    const reactionHtml = reaction ? `<div class="reaction-badge" id="reaction-${msgId}">${reaction}</div>` : `<div class="reaction-badge hidden" id="reaction-${msgId}"></div>`;
+    const displayText = isDeleted ? 'This message was deleted' : escapeHtml(text);
+    const reactionHtml = reaction
+        ? `<div class="reaction-badge" id="reaction-${msgId}">${reaction}</div>`
+        : `<div class="reaction-badge hidden" id="reaction-${msgId}"></div>`;
 
-    // Build the HTML based on whether it's Sent or Received
     let messageHTML = '';
     if (type === 'sent') {
         messageHTML = `
-            <button class="action-dots-btn" onclick="openActionModal(${msgId}, '${text.replace(/'/g, "\\'")}', ${isDeleted})">⋮</button>
+            <button class="action-dots-btn" data-msg-id="${msgId}" data-msg-text="${escapeHtml(text)}" data-deleted="${isDeleted}">⋮</button>
             <div class="message-content">
                 <div class="message-bubble ${type} ${deletedClass}" id="bubble-${msgId}">
                     <div id="text-${msgId}">${quotedHtml}${displayText}</div>
@@ -450,11 +486,26 @@ function appendMessage(text, type, replyToText = null, msgId = null, reaction = 
                 </div>
                 ${reactionHtml}
             </div>
-            <button class="action-dots-btn" onclick="openActionModal(${msgId}, '${text.replace(/'/g, "\\'")}', ${isDeleted})">⋮</button>
+            <button class="action-dots-btn" data-msg-id="${msgId}" data-msg-text="${escapeHtml(text)}" data-deleted="${isDeleted}">⋮</button>
         `;
     }
 
-    history.innerHTML += `<div class="message-container ${type}">${messageHTML}</div>`;
+    const container = document.createElement('div');
+    container.className = `message-container ${type}`;
+    container.innerHTML = messageHTML;
+    history.appendChild(container);
+
+    const dotsBtn = container.querySelector('.action-dots-btn');
+    if (dotsBtn) {
+        dotsBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const id = dotsBtn.dataset.msgId;
+            const txt = dotsBtn.dataset.msgText;
+            const del = parseInt(dotsBtn.dataset.deleted);
+            openActionModal(id, txt, del);
+        });
+    }
+
     history.scrollTop = history.scrollHeight;
 }
 
@@ -464,28 +515,30 @@ function sendMessage(e) {
     const text = input.value;
     if (!text || !socket) return;
 
-    const payload = { 
-        type: 'chat', 
-        receiver_id: currentChatUserId, 
+    const payload = {
+        type: 'chat',
+        receiver_id: currentChatUserId,
         text: text,
-        reply_to_text: currentReply 
+        reply_to_text: currentReply
     };
 
     socket.send(JSON.stringify(payload));
-    appendMessage(text, 'sent', currentReply, 'temp-' + Date.now());
-    
+
+    // Wait for server confirmation ('message_sent') before rendering
+    // so the message has a real DB id for edit/delete/react
+
     input.value = '';
     cancelReply();
 }
 
-// --- ACTION MODAL LOGIC (Edit/Delete/React/Forward/Reply) ---
+// --- ACTION MODAL LOGIC ---
 function openActionModal(msgId, text, isDeleted = 0) {
-    if (typeof msgId === 'string' && msgId.includes('temp-')) return; // Ignore temporary IDs
+    if (!msgId) return;
+
     activeMessageId = msgId;
     activeMessageText = text;
     activeMessageDeleted = isDeleted;
 
-    // Hide Edit & Delete buttons if message is deleted
     const editBtn = document.getElementById('btn-edit');
     const deleteBtn = document.getElementById('btn-delete');
     if (isDeleted) {
@@ -510,7 +563,6 @@ function sendReaction(emoji) {
     closeActionModal();
 }
 
-// NEW: Trigger Reply from Modal
 function triggerReply() {
     closeActionModal();
     setupReply(activeMessageText);
@@ -536,7 +588,7 @@ function triggerForward() {
     document.getElementById('forward-modal').classList.remove('hidden');
     const list = document.getElementById('forward-user-list');
     list.innerHTML = '';
-    
+
     usersList.forEach(user => {
         if (user.id === currentChatUserId) return;
         const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
