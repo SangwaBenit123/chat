@@ -14,6 +14,10 @@ let activeMessageText = null;
 let activeMessageDeleted = false;
 let usersList = []; // Cache for forwarding
 
+// Raw message text cache keyed by message id — avoids HTML-entity round-trip
+// through data-* attributes (which could cause escape/encoding artifacts)
+const messageCache = new Map();
+
 document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('feed-screen').classList.add('hidden');
     document.getElementById('auth-screen').classList.remove('hidden');
@@ -332,7 +336,7 @@ async function requestNotificationPermission() {
 function pushNotification(title, body) {
     if (!('Notification' in window)) return;
     if (Notification.permission !== 'granted') return;
-    if (document.visibilityState === 'visible') return; // tab is focused → skip
+    if (document.visibilityState === 'visible') return;
     try {
         new Notification(title, { body, icon: '/logo.svg' });
     } catch (e) { /* ignore */ }
@@ -360,7 +364,6 @@ function initWebSocket() {
                 pushNotification('New message', data.text);
             }
         } else if (data.type === 'message_sent') {
-            // Server confirmed the message was saved — append with real ID
             if (currentChatUserId === data.receiver_id) {
                 appendMessage(data.text, 'sent', data.reply_to_text, data.id, data.reaction, data.is_deleted);
                 if (data.delivered) {
@@ -371,6 +374,9 @@ function initWebSocket() {
         } else if (data.type === 'message_edited') {
             const bubble = document.getElementById(`text-${data.message_id}`);
             if (bubble) bubble.innerHTML = escapeHtml(data.new_text);
+            if (messageCache.has(String(data.message_id))) {
+                messageCache.set(String(data.message_id), data.new_text);
+            }
         } else if (data.type === 'message_deleted') {
             const bubble = document.getElementById(`bubble-${data.message_id}`);
             if (bubble) {
@@ -379,6 +385,9 @@ function initWebSocket() {
             }
             const textDiv = document.getElementById(`text-${data.message_id}`);
             if (textDiv) textDiv.innerText = 'This message was deleted';
+            if (messageCache.has(String(data.message_id))) {
+                messageCache.set(String(data.message_id), 'This message was deleted');
+            }
         } else if (data.type === 'message_reacted') {
             const badge = document.getElementById(`reaction-${data.message_id}`);
             if (badge) {
@@ -453,8 +462,15 @@ async function openChat(userId, username) {
 }
 
 // --- MESSAGE RENDERING ---
+// The raw text is stored in messageCache (keyed by message id) instead of
+// being embedded in a data-* attribute. This avoids HTML-entity round-trips
+// that could distort characters, and keeps text rendering consistent.
 function appendMessage(text, type, replyToText = null, msgId = null, reaction = null, isDeleted = 0) {
     const history = document.getElementById('chat-history');
+
+    if (msgId != null) {
+        messageCache.set(String(msgId), isDeleted ? 'This message was deleted' : text);
+    }
 
     let quotedHtml = '';
     if (replyToText) {
@@ -470,7 +486,7 @@ function appendMessage(text, type, replyToText = null, msgId = null, reaction = 
     let messageHTML = '';
     if (type === 'sent') {
         messageHTML = `
-            <button class="action-dots-btn" data-msg-id="${msgId}" data-msg-text="${escapeHtml(text)}" data-deleted="${isDeleted}">⋮</button>
+            <button class="action-dots-btn" data-msg-id="${msgId}" data-deleted="${isDeleted}">⋮</button>
             <div class="message-content">
                 <div class="message-bubble ${type} ${deletedClass}" id="bubble-${msgId}">
                     <div id="text-${msgId}">${quotedHtml}${displayText}</div>
@@ -486,7 +502,7 @@ function appendMessage(text, type, replyToText = null, msgId = null, reaction = 
                 </div>
                 ${reactionHtml}
             </div>
-            <button class="action-dots-btn" data-msg-id="${msgId}" data-msg-text="${escapeHtml(text)}" data-deleted="${isDeleted}">⋮</button>
+            <button class="action-dots-btn" data-msg-id="${msgId}" data-deleted="${isDeleted}">⋮</button>
         `;
     }
 
@@ -500,8 +516,8 @@ function appendMessage(text, type, replyToText = null, msgId = null, reaction = 
         dotsBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             const id = dotsBtn.dataset.msgId;
-            const txt = dotsBtn.dataset.msgText;
             const del = parseInt(dotsBtn.dataset.deleted);
+            const txt = messageCache.get(String(id)) || '';
             openActionModal(id, txt, del);
         });
     }
@@ -523,9 +539,6 @@ function sendMessage(e) {
     };
 
     socket.send(JSON.stringify(payload));
-
-    // Wait for server confirmation ('message_sent') before rendering
-    // so the message has a real DB id for edit/delete/react
 
     input.value = '';
     cancelReply();
