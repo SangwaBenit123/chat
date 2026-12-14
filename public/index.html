@@ -14,24 +14,24 @@
     <!-- AUTH SCREEN -->
     <div id="auth-screen" class="container">
         <div class="auth-box">
-            <div style="display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 20px;">
-                <img src="/logo.svg" alt="Logo" style="width: 50px; height: 50px;">
-                <h1 style="margin: 0;">Chat</h1>
+            <div class="brand">
+                <div class="brand-mark">💬</div>
+                <h1>Chat</h1>
             </div>
             <p id="auth-error" class="error-text hidden"></p>
-            
+
             <form id="login-form" onsubmit="handleLogin(event)">
-                <input type="text" id="login-username" placeholder="Username" required>
-                <input type="password" id="login-password" placeholder="Password" required>
+                <input type="text" id="login-username" placeholder="Username" autocomplete="username" required>
+                <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" required>
                 <button type="submit" class="btn-primary" id="login-btn">Log In</button>
             </form>
-            
+
             <form id="register-form" class="hidden" onsubmit="handleRegister(event)">
-                <input type="text" id="reg-username" placeholder="Choose a Username" required>
-                <input type="password" id="reg-password" placeholder="Create a Password" required>
+                <input type="text" id="reg-username" placeholder="Choose a Username" autocomplete="username" required>
+                <input type="password" id="reg-password" placeholder="Create a Password" autocomplete="new-password" required>
                 <button type="submit" class="btn-primary" id="reg-btn">Sign Up</button>
             </form>
-            
+
             <div class="divider">OR</div>
             <p class="switch-auth">
                 <span id="switch-text">Don't have an account?</span> 
@@ -43,9 +43,9 @@
     <!-- FEED / MAIN SCREEN -->
     <div id="feed-screen" class="hidden">
         <nav class="navbar">
-            <div style="display: flex; align-items: center; gap: 10px;">
-                <img src="/logo.svg" alt="Logo" style="width: 30px; height: 30px;">
-                <h2 style="margin: 0;">Chat</h2>
+            <div class="brand">
+                <div class="brand-mark small">💬</div>
+                <h2>Chat</h2>
             </div>
             <div class="nav-links">
                 <button onclick="switchView('feed')" class="nav-btn">Feed</button>
@@ -56,11 +56,13 @@
                 <button onclick="logout()" class="btn-logout">Log Out</button>
             </div>
         </nav>
-        
+
         <div class="feed-container">
             <div id="profile-view" class="hidden">
                 <div class="profile-header">
-                    <img id="profile-img" src="/uploads/default.png" alt="Profile Picture" class="avatar" onerror="this.src='https://via.placeholder.com/150'">
+                    <div id="profile-avatar-wrap">
+                        <img id="profile-img" src="/uploads/default.png" alt="Profile Picture" class="avatar" onerror="handleAvatarError(this)">
+                    </div>
                     <div class="profile-info">
                         <h2 id="profile-username">username</h2>
                         <p id="profile-bio">New user on the platform!</p>
@@ -70,11 +72,11 @@
                     <h3>Edit Profile</h3>
                     <form id="edit-profile-form" onsubmit="updateProfile(event)">
                         <textarea id="edit-bio" placeholder="Tell us about yourself..." rows="3"></textarea>
-                        <div style="margin-top: 10px;">
-                            <label style="font-size: 14px; font-weight: bold;">Change Profile Picture:</label><br>
-                            <input type="file" id="edit-avatar" accept="image/*" style="margin-top: 5px;">
+                        <div class="field">
+                            <label>Change Profile Picture:</label>
+                            <input type="file" id="edit-avatar" accept="image/*">
                         </div>
-                        <button type="submit" class="btn-primary" id="profile-save-btn" style="width: 200px; margin-top: 15px;">Save Changes</button>
+                        <button type="submit" class="btn-primary" id="profile-save-btn">Save Changes</button>
                     </form>
                 </div>
             </div>
@@ -84,8 +86,8 @@
                     <h3>Create a Post</h3>
                     <form id="create-post-form" onsubmit="createPost(event)">
                         <input type="file" id="post-image" accept="image/*" required>
-                        <input type="text" id="post-caption" placeholder="Write a caption...">
-                        <button type="submit" class="btn-primary" id="post-btn" style="width: 150px;">Post</button>
+                        <input type="text" id="post-caption" placeholder="Write a caption..." maxlength="2200">
+                        <button type="submit" class="btn-primary" id="post-btn">Post</button>
                     </form>
                 </div>
                 <div id="feed-posts"></div>
@@ -98,26 +100,30 @@
                 </div>
                 <div class="chat-window">
                     <div class="chat-header" id="chat-header">Select a user to start chatting</div>
-                    <div class="chat-history" id="chat-history"></div>
-                    
+                    <div class="chat-history" id="chat-history">
+                        <div class="empty-state">
+                            <p>Pick a contact to start a conversation.</p>
+                        </div>
+                    </div>
+
                     <div id="reply-preview" class="reply-preview hidden">
                         <div>
-                            <span style="font-size: 11px; color: #0095f6; font-weight: bold;" id="reply-user">Replying to</span>
-                            <p id="reply-text" style="font-size: 12px; color: #ccc; margin: 2px 0 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></p>
+                            <span class="reply-user" id="reply-user">Replying to</span>
+                            <p id="reply-text" class="reply-text"></p>
                         </div>
-                        <button onclick="cancelReply()" style="background:none; border:none; color:#ed4956; font-weight:bold; cursor:pointer;">✕</button>
+                        <button onclick="cancelReply()" class="reply-close">✕</button>
                     </div>
 
                     <form id="chat-form" class="chat-input-form hidden" onsubmit="sendMessage(event)">
-                        <input type="text" id="chat-input" placeholder="Type a message..." required>
-                        <button type="submit" class="btn-primary" style="width: 80px; margin: 0;">Send</button>
+                        <input type="text" id="chat-input" placeholder="Type a message..." maxlength="5000" required>
+                        <button type="submit" class="btn-primary">Send</button>
                     </form>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- ACTION POPUP (Edit/Delete/React/Forward/Reply) -->
+    <!-- ACTION POPUP -->
     <div id="action-modal" class="modal hidden" onclick="closeActionModal(event)">
         <div class="action-menu" onclick="event.stopPropagation()">
             <div class="reaction-bar">
@@ -139,7 +145,7 @@
         <div class="modal-content" onclick="event.stopPropagation()">
             <span class="close-btn" onclick="closeForwardModal(event)">&times;</span>
             <h3>Forward Message</h3>
-            <div id="forward-user-list" style="margin-top: 15px; max-height: 300px; overflow-y: auto;"></div>
+            <div id="forward-user-list" class="forward-list"></div>
         </div>
     </div>
 
@@ -150,8 +156,8 @@
             <h3>Comments</h3>
             <div id="comments-list" class="comments-list"></div>
             <form onsubmit="submitComment(event)" class="comment-form">
-                <input type="text" id="comment-text" placeholder="Write a comment..." required>
-                <button type="submit" class="btn-primary" id="comment-btn" style="width: 80px; margin: 0;">Send</button>
+                <input type="text" id="comment-text" placeholder="Write a comment..." maxlength="500" required>
+                <button type="submit" class="btn-primary" id="comment-btn">Send</button>
             </form>
         </div>
     </div>

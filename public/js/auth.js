@@ -14,11 +14,31 @@ let activeMessageDeleted = false;
 let usersList = []; 
 const messageCache = new Map();
 
-// Helper for fetch requests with CSRF header
 async function apiFetch(url, options = {}) {
     const defaultHeaders = { 'X-Requested-With': 'XMLHttpRequest' };
     options.headers = { ...defaultHeaders, ...options.headers };
     return fetch(url, options);
+}
+
+function escapeHtml(text) {
+    if (!text) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// Inline SVG fallback so no external placeholder is needed
+function initialsAvatar(text = '?', size = 120) {
+    const safe = encodeURIComponent(String(text || '?').trim().slice(0, 2).toUpperCase());
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="100%" height="100%" fill="#2a2a2a"/><text x="50%" y="50%" dy=".35em" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="${Math.floor(size/2.2)}" font-weight="700">${decodeURIComponent(safe)}</text></svg>`;
+    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+// global handler for onerror="handleAvatarError(this)"
+function handleAvatarError(img) {
+    const name = img.alt || '?';
+    img.onerror = null;
+    img.src = initialsAvatar(name, img.width || 40);
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -57,13 +77,6 @@ function setLoading(btnId, isLoading, text = 'Loading...') {
         btn.disabled = false;
         btn.innerHTML = btn.dataset.originalText;
     }
-}
-
-function escapeHtml(text) {
-    if (!text) return '';
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
 }
 
 function toggleAuthMode() {
@@ -180,8 +193,13 @@ async function loadProfile() {
             document.getElementById('profile-username').innerText = `@${data.username}`;
             document.getElementById('profile-bio').innerText = data.bio || 'No bio yet.';
             document.getElementById('edit-bio').value = data.bio || '';
-            const imgSrc = data.profile_pic === 'default.png' ? 'https://via.placeholder.com/150' : `/uploads/${data.profile_pic}`;
-            document.getElementById('profile-img').src = imgSrc;
+            const img = document.getElementById('profile-img');
+            if (data.profile_pic && data.profile_pic !== 'default.png') {
+                img.src = `/uploads/${data.profile_pic}`;
+            } else {
+                img.src = initialsAvatar(data.username, 150);
+            }
+            img.alt = data.username || 'Profile';
         }
     } catch (err) { console.error(err); }
 }
@@ -257,31 +275,33 @@ async function loadFeed() {
         const posts = await res.json();
 
         if (posts.length === 0) {
-            feedContainer.innerHTML = `<div class="empty-state"><h3>No posts yet</h3></div>`;
+            feedContainer.innerHTML = `<div class="empty-state"><h3>No posts yet</h3><p>Create the first post above.</p></div>`;
             return;
         }
 
         feedContainer.innerHTML = '';
         posts.forEach(post => {
-            const profilePic = post.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${post.profile_pic}`;
+            const avatarSrc = (post.profile_pic && post.profile_pic !== 'default.png')
+                ? `/uploads/${post.profile_pic}`
+                : initialsAvatar(post.username, 40);
             const likeClass = post.user_liked > 0 ? 'liked' : '';
 
             feedContainer.innerHTML += `
                 <div class="post-card">
                     <div class="post-header">
-                        <img src="${profilePic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
-                        <div><h4>@${post.username}</h4><span style="font-size: 11px; color: #888;">${new Date(post.created_at).toLocaleString()}</span></div>
+                        <img src="${avatarSrc}" class="avatar small" alt="${escapeHtml(post.username)}" onerror="handleAvatarError(this)">
+                        <div><h4>@${escapeHtml(post.username)}</h4><span style="font-size: 11px; color: #888;">${new Date(post.created_at).toLocaleString()}</span></div>
                     </div>
-                    <img src="/posts/${post.image_url}" class="post-image" alt="Post" onerror="this.src='https://via.placeholder.com/400x400?text=Image+Unavailable'">
+                    <img src="/posts/${post.image_url}" class="post-image" alt="Post" onerror="this.style.background='#1a1a1a'; this.style.minHeight='200px'; this.alt='Image unavailable';">
                     <div class="post-actions">
                         <button class="action-btn ${likeClass}" onclick="toggleLike(${post.id})">❤️ ${post.like_count}</button>
                         <button class="action-btn" onclick="openComments(${post.id})">💬 ${post.comment_count}</button>
                     </div>
-                    <div class="post-caption"><strong>@${post.username}</strong> ${post.caption || ''}</div>
+                    <div class="post-caption"><strong>@${escapeHtml(post.username)}</strong> ${escapeHtml(post.caption || '')}</div>
                 </div>
             `;
         });
-    } catch (err) { feedContainer.innerHTML = `<div class="empty-state"><h3>Connection Error</h3></div>`; }
+    } catch (err) { feedContainer.innerHTML = `<div class="empty-state"><h3>Connection Error</h3><p>Could not load feed.</p></div>`; }
 }
 
 async function toggleLike(postId) {
@@ -307,7 +327,7 @@ async function loadComments(postId) {
     const comments = await res.json();
     list.innerHTML = '';
     if (comments.length === 0) { list.innerHTML = '<p style="color:#888;">No comments yet.</p>'; return; }
-    comments.forEach(c => { list.innerHTML += `<div class="comment-item"><strong>@${c.username}</strong> ${c.text}</div>`; });
+    comments.forEach(c => { list.innerHTML += `<div class="comment-item"><strong>@${escapeHtml(c.username)}</strong> ${escapeHtml(c.text)}</div>`; });
 }
 
 async function submitComment(e) {
@@ -331,7 +351,6 @@ async function submitComment(e) {
     }
 }
 
-// --- NOTIFICATIONS ---
 async function requestNotificationPermission() {
     if (!('Notification' in window)) return;
     if (Notification.permission === 'default') {
@@ -346,7 +365,6 @@ function pushNotification(title, body) {
     try { new Notification(title, { body, icon: '/logo.svg' }); } catch (e) { }
 }
 
-// --- CHAT & WEBSOCKET LOGIC ---
 function initWebSocket() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(`${protocol}//${window.location.host}`);
@@ -406,15 +424,17 @@ async function loadUsers() {
         }
 
         usersList.forEach(user => {
-            const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
+            const src = (user.profile_pic && user.profile_pic !== 'default.png')
+                ? `/uploads/${user.profile_pic}`
+                : initialsAvatar(user.username, 40);
             list.innerHTML += `
                 <div class="user-item" onclick="openChat(${user.id}, '${escapeHtml(user.username)}')" id="user-item-${user.id}">
-                    <img src="${pic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
-                    <span>@${user.username}</span>
+                    <img src="${src}" class="avatar small" alt="${escapeHtml(user.username)}" onerror="handleAvatarError(this)">
+                    <span>@${escapeHtml(user.username)}</span>
                 </div>
             `;
         });
-    } catch (err) { list.innerHTML = `<p style="padding:15px; color:red;">${err.message}</p>`; }
+    } catch (err) { list.innerHTML = `<p style="padding:15px; color:red;">${escapeHtml(err.message)}</p>`; }
 }
 
 async function openChat(userId, username) {
@@ -438,13 +458,13 @@ async function openChat(userId, username) {
         const messages = await res.json();
         history.innerHTML = '';
         if (messages.length === 0) {
-            history.innerHTML = '<p style="color:#888; text-align:center;">No messages yet. Say hi!</p>';
+            history.innerHTML = '<div class="empty-state"><p>No messages yet. Say hi!</p></div>';
         }
         messages.forEach(msg => {
             const type = msg.sender_id == currentUserId ? 'sent' : 'received';
             appendMessage(msg.text, type, msg.reply_to_text, msg.id, msg.reaction, msg.is_deleted);
         });
-    } catch (err) { history.innerHTML = '<p style="color:red; text-align:center;">Error loading messages.</p>'; }
+    } catch (err) { history.innerHTML = '<div class="empty-state"><p style="color:red;">Error loading messages.</p></div>'; }
 }
 
 function appendMessage(text, type, replyToText = null, msgId = null, reaction = null, isDeleted = 0) {
@@ -543,8 +563,10 @@ function triggerForward() {
     list.innerHTML = '';
     usersList.forEach(user => {
         if (user.id === currentChatUserId) return;
-        const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
-        list.innerHTML += `<div class="user-item" onclick="executeForward(${user.id})"><img src="${pic}" class="avatar" onerror="this.src='https://via.placeholder.com/40'"><span>@${user.username}</span></div>`;
+        const src = (user.profile_pic && user.profile_pic !== 'default.png')
+            ? `/uploads/${user.profile_pic}`
+            : initialsAvatar(user.username, 40);
+        list.innerHTML += `<div class="user-item" onclick="executeForward(${user.id})"><img src="${src}" class="avatar small" alt="${escapeHtml(user.username)}" onerror="handleAvatarError(this)"><span>@${escapeHtml(user.username)}</span></div>`;
     });
 }
 
