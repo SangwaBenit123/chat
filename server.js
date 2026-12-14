@@ -345,7 +345,8 @@ wss.on('connection', async (ws, req) => {
 });
 
 // --- ERROR HANDLING & FALLBACKS ---
-app.use('/api/*', (req, res) => res.status(404).json({ error: 'API route not found' }));
+// FIXED: Express 5 wildcard syntax (named splat)
+app.use('/api/*splat', (req, res) => res.status(404).json({ error: 'API route not found' }));
 
 app.use((err, req, res, next) => {
     console.error(err);
