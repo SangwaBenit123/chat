@@ -1,5 +1,6 @@
-require('dns').setServers(['8.8.8.8', '8.8.4.4']);
+require('dns').setServers(['8.8.8.8', '8.8.4.4']); // DNS fix from earlier
 require('dotenv').config();
+
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
@@ -12,29 +13,50 @@ const http = require('http');
 const WebSocket = require('ws');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
+const helmet = require('helmet');
+const { z } = require('zod');
 const fs = require('fs');
 
 const app = express();
+
+// --- SECURITY & MIDDLEWARE ---
+app.use(helmet({
+    contentSecurityPolicy: {
+        directives: {
+            defaultSrc: ["'self'"],
+            imgSrc: ["'self'", "https://via.placeholder.com", "data:"],
+            scriptSrc: ["'self'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            connectSrc: ["'self'", "wss:"],
+        },
+    },
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+}));
+
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
-const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 10,
-    message: { error: 'Too many login attempts, please try again after 15 minutes.' }
-});
+// --- RATE LIMITERS ---
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: { error: 'Too many attempts' } });
+const globalLimiter = rateLimit({ windowMs: 60 * 1000, max: 120 });
+const uploadLimiter = rateLimit({ windowMs: 60 * 1000, max: 10 });
 
+app.use('/api', globalLimiter);
+app.use('/api/upload', uploadLimiter);
+
+// --- STATIC & SERVER SETUP ---
 app.use(express.static(path.join(__dirname, 'public')));
-
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
+// --- DATABASE ---
 const db = createClient({
     url: process.env.TURSO_DATABASE_URL,
     authToken: process.env.TURSO_AUTH_TOKEN,
 });
 
+// --- FILE UPLOADS (Local Disk) ---
 const storage = multer.memoryStorage();
 const upload = multer({ storage: storage });
 
@@ -62,9 +84,10 @@ const processImage = (folder) => async (req, res, next) => {
     }
 };
 
+// --- DATABASE INIT & MIGRATIONS ---
 async function initDB() {
     try {
-        await db.execute(`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL, password TEXT NOT NULL, profile_pic TEXT DEFAULT 'default.png', bio TEXT DEFAULT 'New user on the platform!', created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+        await db.execute(`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL, password TEXT NOT NULL, profile_pic TEXT DEFAULT 'default.png', bio TEXT DEFAULT 'New user!', created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
         await db.execute(`CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, image_url TEXT NOT NULL, caption TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(user_id) REFERENCES users(id))`);
         await db.execute(`CREATE TABLE IF NOT EXISTS likes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, post_id INTEGER NOT NULL, UNIQUE(user_id, post_id), FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(post_id) REFERENCES posts(id) ON DELETE CASCADE)`);
         await db.execute(`CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, post_id INTEGER NOT NULL, text TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(post_id) REFERENCES posts(id) ON DELETE CASCADE)`);
@@ -84,21 +107,15 @@ async function initDB() {
             FOREIGN KEY(receiver_id) REFERENCES users(id)
         )`);
 
-        // --- Migrations: add any missing columns to older tables ---
         const columnMigrations = [
-            ['messages', 'reply_to_id',    'INTEGER'],
-            ['messages', 'reply_to_text',  'TEXT'],
-            ['messages', 'is_deleted',     'INTEGER DEFAULT 0'],
-            ['messages', 'reaction',       'TEXT'],
-            ['messages', 'delivered',      'INTEGER DEFAULT 0'],
+            ['messages', 'reply_to_id', 'INTEGER'],
+            ['messages', 'reply_to_text', 'TEXT'],
+            ['messages', 'is_deleted', 'INTEGER DEFAULT 0'],
+            ['messages', 'reaction', 'TEXT'],
+            ['messages', 'delivered', 'INTEGER DEFAULT 0'],
         ];
         for (const [table, column, type] of columnMigrations) {
-            try {
-                await db.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-                console.log(`🔧 Added ${column} column to ${table}`);
-            } catch (e) {
-                // Column already exists — safe to ignore
-            }
+            try { await db.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`); } catch (e) {}
         }
 
         console.log('✅ Database connected and tables ready.');
@@ -106,6 +123,7 @@ async function initDB() {
 }
 initDB();
 
+// --- AUTH MIDDLEWARE ---
 const verifyToken = (req, res, next) => {
     let token = req.cookies.token;
     if (!token && req.headers.authorization) token = req.headers.authorization.split(' ')[1];
@@ -117,10 +135,15 @@ const verifyToken = (req, res, next) => {
     });
 };
 
+// --- API ROUTES ---
 const authRoutes = require('./routes/auth')(db, authLimiter);
 app.use('/api/auth', authRoutes);
 
-// --- PROFILE ROUTES ---
+app.get('/api/health', (req, res) => {
+    res.json({ status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString() });
+});
+
+// Profile
 app.get('/api/profile', verifyToken, async (req, res) => {
     try {
         const rs = await db.execute({ sql: `SELECT id, username, bio, profile_pic FROM users WHERE id = ?`, args: [req.user.id] });
@@ -142,11 +165,14 @@ app.put('/api/profile', verifyToken, upload.single('profile_pic'), processImage(
     } catch (err) { res.status(500).json({ error: 'Failed to update profile' }); }
 });
 
-// --- POST ROUTES ---
+// Posts
 app.post('/api/posts', verifyToken, upload.single('post_image'), processImage('posts'), async (req, res) => {
     try {
         if (!req.processedFilename) return res.status(400).json({ error: 'Image is required' });
-        await db.execute({ sql: `INSERT INTO posts (user_id, image_url, caption) VALUES (?, ?, ?)`, args: [req.user.id, req.processedFilename, req.body.caption || ''] });
+        const parsed = z.object({ caption: z.string().max(2200).optional().default('') }).safeParse(req.body);
+        if (!parsed.success) return res.status(400).json({ error: 'Invalid caption' });
+
+        await db.execute({ sql: `INSERT INTO posts (user_id, image_url, caption) VALUES (?, ?, ?)`, args: [req.user.id, req.processedFilename, parsed.data.caption] });
         res.status(201).json({ message: 'Post created' });
     } catch (err) { res.status(500).json({ error: 'Failed to create post' }); }
 });
@@ -182,12 +208,14 @@ app.get('/api/posts/:id/comments', async (req, res) => {
 
 app.post('/api/posts/:id/comment', verifyToken, async (req, res) => {
     try {
-        await db.execute({ sql: `INSERT INTO comments (user_id, post_id, text) VALUES (?, ?, ?)`, args: [req.user.id, req.params.id, req.body.text] });
+        const parsed = z.object({ text: z.string().min(1).max(500) }).safeParse(req.body);
+        if (!parsed.success) return res.status(400).json({ error: 'Invalid comment' });
+        await db.execute({ sql: `INSERT INTO comments (user_id, post_id, text) VALUES (?, ?, ?)`, args: [req.user.id, req.params.id, parsed.data.text] });
         res.status(201).json({ success: true });
     } catch (err) { res.status(500).json({ error: 'Failed' }); }
 });
 
-// --- CHAT ROUTES ---
+// Chat
 app.get('/api/users', verifyToken, async (req, res) => {
     try {
         const rs = await db.execute({ sql: `SELECT id, username, profile_pic FROM users WHERE id != ?`, args: [req.user.id] });
@@ -206,7 +234,7 @@ app.get('/api/messages/:userId', verifyToken, async (req, res) => {
     } catch (err) { res.status(500).json({ error: 'Failed to load messages' }); }
 });
 
-// --- WEBSOCKET ---
+// --- WEBSOCKET CHAT ---
 const connectedUsers = new Map();
 
 wss.on('connection', async (ws, req) => {
@@ -222,7 +250,7 @@ wss.on('connection', async (ws, req) => {
         connectedUsers.set(userId, ws);
     } catch (err) { return ws.close(); }
 
-    // Flush any undelivered messages that arrived while this user was offline
+    // Flush offline messages
     try {
         const pending = await db.execute({
             sql: `SELECT * FROM messages WHERE receiver_id = ? AND delivered = 0 AND is_deleted = 0 ORDER BY created_at ASC`,
@@ -230,19 +258,9 @@ wss.on('connection', async (ws, req) => {
         });
         for (const m of pending.rows) {
             if (ws.readyState !== WebSocket.OPEN) break;
-            ws.send(JSON.stringify({
-                type: 'new_message',
-                id: m.id,
-                sender_id: m.sender_id,
-                text: m.text,
-                reply_to_id: m.reply_to_id,
-                reply_to_text: m.reply_to_text,
-                is_deleted: m.is_deleted,
-                reaction: m.reaction
-            }));
+            ws.send(JSON.stringify({ type: 'new_message', id: m.id, sender_id: m.sender_id, text: m.text, reply_to_id: m.reply_to_id, reply_to_text: m.reply_to_text, is_deleted: m.is_deleted, reaction: m.reaction }));
             await db.execute({ sql: `UPDATE messages SET delivered = 1 WHERE id = ?`, args: [m.id] });
         }
-        if (pending.rows.length > 0) console.log(`📬 Flushed ${pending.rows.length} pending messages to user ${userId}`);
     } catch (e) { console.error('Pending flush error:', e); }
 
     ws.on('message', async (message) => {
@@ -250,55 +268,41 @@ wss.on('connection', async (ws, req) => {
             const data = JSON.parse(message);
 
             if (data.type === 'chat') {
-                const { receiver_id, text, reply_to_id, reply_to_text } = data;
+                const parsed = z.object({ receiver_id: z.number().int().positive(), text: z.string().min(1).max(5000), reply_to_id: z.number().int().positive().nullable().optional(), reply_to_text: z.string().max(5000).nullable().optional() }).safeParse(data);
+                if (!parsed.success) return;
+                
+                const { receiver_id, text, reply_to_id, reply_to_text } = parsed.data;
                 const result = await db.execute({
                     sql: `INSERT INTO messages (sender_id, receiver_id, text, reply_to_id, reply_to_text, delivered) VALUES (?, ?, ?, ?, ?, 0)`,
                     args: [userId, receiver_id, text, reply_to_id || null, reply_to_text || null]
                 });
                 const newId = Number(result.lastInsertRowid);
-
-                const messagePayload = {
-                    type: 'new_message',
-                    id: newId,
-                    sender_id: userId,
-                    text,
-                    reply_to_id: reply_to_id || null,
-                    reply_to_text: reply_to_text || null,
-                    is_deleted: 0,
-                    reaction: null
-                };
+                const msgPayload = { type: 'new_message', id: newId, sender_id: userId, text, reply_to_id: reply_to_id || null, reply_to_text: reply_to_text || null, is_deleted: 0, reaction: null };
 
                 const receiverWs = connectedUsers.get(parseInt(receiver_id));
                 let delivered = false;
                 if (receiverWs && receiverWs.readyState === WebSocket.OPEN) {
-                    receiverWs.send(JSON.stringify(messagePayload));
+                    receiverWs.send(JSON.stringify(msgPayload));
                     delivered = true;
                     await db.execute({ sql: `UPDATE messages SET delivered = 1 WHERE id = ?`, args: [newId] });
                 }
 
-                // Send confirmation to sender with real id + delivery status
-                ws.send(JSON.stringify({
-                    type: 'message_sent',
-                    ...messagePayload,
-                    receiver_id,
-                    delivered
-                }));
+                ws.send(JSON.stringify({ type: 'message_sent', ...msgPayload, receiver_id, delivered }));
 
             } else if (data.type === 'edit') {
-                const { message_id, new_text } = data;
-                await db.execute({ sql: `UPDATE messages SET text = ? WHERE id = ? AND sender_id = ?`, args: [new_text, message_id, userId] });
-
-                const msgRs = await db.execute({ sql: `SELECT receiver_id FROM messages WHERE id = ?`, args: [message_id] });
+                const parsed = z.object({ message_id: z.number().int(), new_text: z.string().min(1).max(5000) }).safeParse(data);
+                if (!parsed.success) return;
+                await db.execute({ sql: `UPDATE messages SET text = ? WHERE id = ? AND sender_id = ?`, args: [parsed.data.new_text, parsed.data.message_id, userId] });
+                const msgRs = await db.execute({ sql: `SELECT receiver_id FROM messages WHERE id = ?`, args: [parsed.data.message_id] });
                 if (msgRs.rows.length > 0) {
                     const receiverWs = connectedUsers.get(Number(msgRs.rows[0].receiver_id));
-                    if (receiverWs) receiverWs.send(JSON.stringify({ type: 'message_edited', message_id, new_text }));
+                    if (receiverWs) receiverWs.send(JSON.stringify({ type: 'message_edited', message_id: parsed.data.message_id, new_text: parsed.data.new_text }));
                 }
-                ws.send(JSON.stringify({ type: 'message_edited', message_id, new_text }));
+                ws.send(JSON.stringify({ type: 'message_edited', message_id: parsed.data.message_id, new_text: parsed.data.new_text }));
 
             } else if (data.type === 'delete') {
                 const { message_id } = data;
                 await db.execute({ sql: `UPDATE messages SET is_deleted = 1, text = 'This message was deleted' WHERE id = ? AND sender_id = ?`, args: [message_id, userId] });
-
                 const msgRs = await db.execute({ sql: `SELECT receiver_id FROM messages WHERE id = ?`, args: [message_id] });
                 if (msgRs.rows.length > 0) {
                     const receiverWs = connectedUsers.get(Number(msgRs.rows[0].receiver_id));
@@ -309,15 +313,12 @@ wss.on('connection', async (ws, req) => {
             } else if (data.type === 'react') {
                 const { message_id, reaction } = data;
                 await db.execute({ sql: `UPDATE messages SET reaction = ? WHERE id = ?`, args: [reaction, message_id] });
-
                 const msgRs = await db.execute({ sql: `SELECT sender_id, receiver_id FROM messages WHERE id = ?`, args: [message_id] });
                 if (msgRs.rows.length > 0) {
                     const row = msgRs.rows[0];
                     const payload = { type: 'message_reacted', message_id, reaction };
-
                     const senderWs = connectedUsers.get(Number(row.sender_id));
                     if (senderWs && senderWs.readyState === WebSocket.OPEN) senderWs.send(JSON.stringify(payload));
-
                     const receiverWs = connectedUsers.get(Number(row.receiver_id));
                     if (receiverWs && receiverWs.readyState === WebSocket.OPEN) receiverWs.send(JSON.stringify(payload));
                 }
@@ -326,12 +327,8 @@ wss.on('connection', async (ws, req) => {
                 const msgRs = await db.execute({ sql: `SELECT text FROM messages WHERE id = ?`, args: [message_id] });
                 if (msgRs.rows.length > 0) {
                     const text = msgRs.rows[0].text;
-                    const result = await db.execute({
-                        sql: `INSERT INTO messages (sender_id, receiver_id, text, delivered) VALUES (?, ?, ?, 0)`,
-                        args: [userId, target_user_id, text]
-                    });
+                    const result = await db.execute({ sql: `INSERT INTO messages (sender_id, receiver_id, text, delivered) VALUES (?, ?, ?, 0)`, args: [userId, target_user_id, text] });
                     const newId = Number(result.lastInsertRowid);
-
                     const targetWs = connectedUsers.get(Number(target_user_id));
                     let delivered = false;
                     if (targetWs && targetWs.readyState === WebSocket.OPEN) {
@@ -347,7 +344,30 @@ wss.on('connection', async (ws, req) => {
     ws.on('close', () => { connectedUsers.delete(userId); });
 });
 
+// --- ERROR HANDLING & FALLBACKS ---
+app.use('/api/*', (req, res) => res.status(404).json({ error: 'API route not found' }));
+
+app.use((err, req, res, next) => {
+    console.error(err);
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Payload too large' });
+    res.status(500).json({ error: 'Internal server error' });
+});
+
 app.use((req, res) => { res.sendFile(path.join(__dirname, 'public', 'index.html')); });
 
+// --- GRACEFUL SHUTDOWN ---
+function shutdown(signal) {
+    console.log(`${signal} received, shutting down...`);
+    wss.clients.forEach(ws => ws.close(1001, 'Server restarting'));
+    server.close(() => {
+        console.log('HTTP server closed');
+        process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10000);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+// --- START SERVER ---
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => { console.log(`🚀 Server running on http://localhost:${PORT}`); });
