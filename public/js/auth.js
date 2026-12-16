@@ -12,34 +12,6 @@ let activeMessageId = null;
 let activeMessageText = null;
 let activeMessageDeleted = false;
 let usersList = []; 
-const messageCache = new Map();
-
-async function apiFetch(url, options = {}) {
-    const defaultHeaders = { 'X-Requested-With': 'XMLHttpRequest' };
-    options.headers = { ...defaultHeaders, ...options.headers };
-    return fetch(url, options);
-}
-
-function escapeHtml(text) {
-    if (!text) return '';
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
-}
-
-// Inline SVG fallback so no external placeholder is needed
-function initialsAvatar(text = '?', size = 120) {
-    const safe = encodeURIComponent(String(text || '?').trim().slice(0, 2).toUpperCase());
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="100%" height="100%" fill="#2a2a2a"/><text x="50%" y="50%" dy=".35em" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="${Math.floor(size/2.2)}" font-weight="700">${decodeURIComponent(safe)}</text></svg>`;
-    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-// global handler for onerror="handleAvatarError(this)"
-function handleAvatarError(img) {
-    const name = img.alt || '?';
-    img.onerror = null;
-    img.src = initialsAvatar(name, img.width || 40);
-}
 
 document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('feed-screen').classList.add('hidden');
@@ -47,7 +19,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.body.classList.remove('dark-mode');
 
     try {
-        const res = await apiFetch('/api/profile');
+        const res = await fetch('/api/profile', { credentials: 'include' });
         if (res.ok) {
             const data = await res.json();
             currentUserId = data.id;
@@ -106,9 +78,10 @@ async function handleLogin(e) {
     const password = document.getElementById('login-password').value;
 
     try {
-        const res = await apiFetch(`${API_URL}/login`, {
+        const res = await fetch(`${API_URL}/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
             body: JSON.stringify({ username, password })
         });
         const data = await res.json();
@@ -117,8 +90,8 @@ async function handleLogin(e) {
         showToast('Login successful', 'success');
         showFeed();
         switchView('feed');
-    } catch (err) {
-        showError(err.message);
+    } catch (err) { 
+        showError(err.message); 
         setLoading('login-btn', false);
     }
 }
@@ -131,9 +104,10 @@ async function handleRegister(e) {
     const password = document.getElementById('reg-password').value;
 
     try {
-        const res = await apiFetch(`${API_URL}/register`, {
+        const res = await fetch(`${API_URL}/register`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
             body: JSON.stringify({ username, password })
         });
         const data = await res.json();
@@ -141,8 +115,8 @@ async function handleRegister(e) {
 
         showToast('Account created successfully!', 'success');
         toggleAuthMode();
-    } catch (err) {
-        showError(err.message);
+    } catch (err) { 
+        showError(err.message); 
     } finally {
         setLoading('reg-btn', false);
     }
@@ -153,14 +127,13 @@ async function showFeed() {
     document.getElementById('feed-screen').classList.remove('hidden');
     document.body.classList.add('dark-mode');
     window.scrollTo(0, 0);
-
+    
     await loadProfile();
-    await requestNotificationPermission();
     initWebSocket();
 }
 
 async function logout() {
-    await apiFetch(`${API_URL}/logout`, { method: 'POST' });
+    await fetch(`${API_URL}/logout`, { method: 'POST', credentials: 'include' });
     if (socket) socket.close();
     window.location.reload();
 }
@@ -186,20 +159,15 @@ function switchView(view) {
 
 async function loadProfile() {
     try {
-        const res = await apiFetch('/api/profile');
+        const res = await fetch('/api/profile', { credentials: 'include' });
         const data = await res.json();
         if (res.ok) {
             currentUserId = data.id;
             document.getElementById('profile-username').innerText = `@${data.username}`;
             document.getElementById('profile-bio').innerText = data.bio || 'No bio yet.';
             document.getElementById('edit-bio').value = data.bio || '';
-            const img = document.getElementById('profile-img');
-            if (data.profile_pic && data.profile_pic !== 'default.png') {
-                img.src = `/uploads/${data.profile_pic}`;
-            } else {
-                img.src = initialsAvatar(data.username, 150);
-            }
-            img.alt = data.username || 'Profile';
+            const imgSrc = data.profile_pic === 'default.png' ? 'https://via.placeholder.com/150' : `/uploads/${data.profile_pic}`;
+            document.getElementById('profile-img').src = imgSrc;
         }
     } catch (err) { console.error(err); }
 }
@@ -215,18 +183,19 @@ async function updateProfile(e) {
     if (avatarInput.files[0]) formData.append('profile_pic', avatarInput.files[0]);
 
     try {
-        const res = await apiFetch('/api/profile', {
+        const res = await fetch('/api/profile', {
             method: 'PUT',
+            credentials: 'include',
             body: formData
         });
-        if (res.ok) {
-            showToast('Profile updated successfully!', 'success');
-            loadProfile();
+        if (res.ok) { 
+            showToast('Profile updated successfully!', 'success'); 
+            loadProfile(); 
         } else {
             throw new Error('Failed to update profile');
         }
-    } catch (err) {
-        showToast(err.message, 'error');
+    } catch (err) { 
+        showToast(err.message, 'error'); 
     } finally {
         setLoading('profile-save-btn', false);
     }
@@ -238,29 +207,26 @@ async function createPost(e) {
     const caption = document.getElementById('post-caption').value;
 
     if (!imageInput.files[0]) return showToast('Please select an image', 'error');
-    if (caption.length > 2200) return showToast('Caption too long (max 2200 chars)', 'error');
-
+    
     setLoading('post-btn', true, 'Posting...');
     const formData = new FormData();
     formData.append('post_image', imageInput.files[0]);
     formData.append('caption', caption);
 
     try {
-        const res = await apiFetch('/api/posts', {
+        const res = await fetch('/api/posts', {
             method: 'POST',
+            credentials: 'include',
             body: formData
         });
-        if (!res.ok) {
-            const errData = await res.json();
-            throw new Error(errData.error || 'Failed to post');
-        }
-
+        if (!res.ok) throw new Error('Failed to post');
+        
         imageInput.value = '';
         document.getElementById('post-caption').value = '';
         showToast('Post created!', 'success');
         loadFeed();
-    } catch (err) {
-        showToast(err.message, 'error');
+    } catch (err) { 
+        showToast(err.message, 'error'); 
     } finally {
         setLoading('post-btn', false);
     }
@@ -271,41 +237,39 @@ async function loadFeed() {
     feedContainer.innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
 
     try {
-        const res = await apiFetch('/api/posts');
+        const res = await fetch('/api/posts', { credentials: 'include' });
         const posts = await res.json();
-
+        
         if (posts.length === 0) {
-            feedContainer.innerHTML = `<div class="empty-state"><h3>No posts yet</h3><p>Create the first post above.</p></div>`;
+            feedContainer.innerHTML = `<div class="empty-state"><h3>No posts yet</h3></div>`;
             return;
         }
 
         feedContainer.innerHTML = '';
         posts.forEach(post => {
-            const avatarSrc = (post.profile_pic && post.profile_pic !== 'default.png')
-                ? `/uploads/${post.profile_pic}`
-                : initialsAvatar(post.username, 40);
+            const profilePic = post.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${post.profile_pic}`;
             const likeClass = post.user_liked > 0 ? 'liked' : '';
 
             feedContainer.innerHTML += `
                 <div class="post-card">
                     <div class="post-header">
-                        <img src="${avatarSrc}" class="avatar small" alt="${escapeHtml(post.username)}" onerror="handleAvatarError(this)">
-                        <div><h4>@${escapeHtml(post.username)}</h4><span style="font-size: 11px; color: #888;">${new Date(post.created_at).toLocaleString()}</span></div>
+                        <img src="${profilePic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
+                        <div><h4>@${post.username}</h4><span style="font-size: 11px; color: #888;">${new Date(post.created_at).toLocaleString()}</span></div>
                     </div>
-                    <img src="/posts/${post.image_url}" class="post-image" alt="Post" onerror="this.style.background='#1a1a1a'; this.style.minHeight='200px'; this.alt='Image unavailable';">
+                    <img src="/posts/${post.image_url}" class="post-image" alt="Post" onerror="this.src='https://via.placeholder.com/400x400?text=Image+Unavailable'">
                     <div class="post-actions">
                         <button class="action-btn ${likeClass}" onclick="toggleLike(${post.id})">❤️ ${post.like_count}</button>
                         <button class="action-btn" onclick="openComments(${post.id})">💬 ${post.comment_count}</button>
                     </div>
-                    <div class="post-caption"><strong>@${escapeHtml(post.username)}</strong> ${escapeHtml(post.caption || '')}</div>
+                    <div class="post-caption"><strong>@${post.username}</strong> ${post.caption || ''}</div>
                 </div>
             `;
         });
-    } catch (err) { feedContainer.innerHTML = `<div class="empty-state"><h3>Connection Error</h3><p>Could not load feed.</p></div>`; }
+    } catch (err) { feedContainer.innerHTML = `<div class="empty-state"><h3>Connection Error</h3></div>`; }
 }
 
 async function toggleLike(postId) {
-    await apiFetch(`/api/posts/${postId}/like`, { method: 'POST' });
+    await fetch(`/api/posts/${postId}/like`, { method: 'POST', credentials: 'include' });
     loadFeed();
 }
 
@@ -323,25 +287,22 @@ function closeComments() {
 async function loadComments(postId) {
     const list = document.getElementById('comments-list');
     list.innerHTML = '<p style="color:#888;">Loading...</p>';
-    const res = await apiFetch(`/api/posts/${postId}/comments`);
+    const res = await fetch(`/api/posts/${postId}/comments`);
     const comments = await res.json();
     list.innerHTML = '';
     if (comments.length === 0) { list.innerHTML = '<p style="color:#888;">No comments yet.</p>'; return; }
-    comments.forEach(c => { list.innerHTML += `<div class="comment-item"><strong>@${escapeHtml(c.username)}</strong> ${escapeHtml(c.text)}</div>`; });
+    comments.forEach(c => { list.innerHTML += `<div class="comment-item"><strong>@${c.username}</strong> ${c.text}</div>`; });
 }
 
 async function submitComment(e) {
     e.preventDefault();
     setLoading('comment-btn', true, 'Sending...');
     const text = document.getElementById('comment-text').value;
-    if (text.length > 500) {
-        showToast('Comment too long (max 500 chars)', 'error');
-        return setLoading('comment-btn', false);
-    }
     try {
-        await apiFetch(`/api/posts/${currentPostIdForComments}/comment`, {
+        await fetch(`/api/posts/${currentPostIdForComments}/comment`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
             body: JSON.stringify({ text })
         });
         document.getElementById('comment-text').value = '';
@@ -351,29 +312,16 @@ async function submitComment(e) {
     }
 }
 
-async function requestNotificationPermission() {
-    if (!('Notification' in window)) return;
-    if (Notification.permission === 'default') {
-        try { await Notification.requestPermission(); } catch (e) { }
-    }
-}
-
-function pushNotification(title, body) {
-    if (!('Notification' in window)) return;
-    if (Notification.permission !== 'granted') return;
-    if (document.visibilityState === 'visible') return;
-    try { new Notification(title, { body, icon: '/logo.svg' }); } catch (e) { }
-}
-
+// --- CHAT & WEBSOCKET LOGIC ---
 function initWebSocket() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(`${protocol}//${window.location.host}`);
 
     socket.onopen = () => console.log('WebSocket connected');
-
+    
     socket.onmessage = (event) => {
         const data = JSON.parse(event.data);
-
+        
         if (data.type === 'new_message') {
             if (currentChatUserId === data.sender_id) {
                 appendMessage(data.text, 'received', data.reply_to_text, data.id, data.reaction, data.is_deleted);
@@ -383,25 +331,27 @@ function initWebSocket() {
                 badge.innerText = unreadCount;
                 badge.classList.remove('hidden');
                 showToast('New message received!', 'info');
-                pushNotification('New message', data.text);
             }
         } else if (data.type === 'message_sent') {
-            if (currentChatUserId === data.receiver_id) {
-                appendMessage(data.text, 'sent', data.reply_to_text, data.id, data.reaction, data.is_deleted);
-            }
+            // Handled locally
         } else if (data.type === 'message_edited') {
             const bubble = document.getElementById(`text-${data.message_id}`);
-            if (bubble) bubble.innerHTML = escapeHtml(data.new_text);
-            if (messageCache.has(String(data.message_id))) messageCache.set(String(data.message_id), data.new_text);
+            if (bubble) bubble.innerHTML = data.new_text; 
         } else if (data.type === 'message_deleted') {
             const bubble = document.getElementById(`bubble-${data.message_id}`);
-            if (bubble) { bubble.innerText = 'This message was deleted'; bubble.classList.add('deleted'); }
-            if (messageCache.has(String(data.message_id))) messageCache.set(String(data.message_id), 'This message was deleted');
+            if (bubble) {
+                bubble.innerText = 'This message was deleted';
+                bubble.classList.add('deleted');
+            }
         } else if (data.type === 'message_reacted') {
             const badge = document.getElementById(`reaction-${data.message_id}`);
             if (badge) {
-                if (data.reaction) { badge.innerText = data.reaction; badge.classList.remove('hidden'); }
-                else { badge.classList.add('hidden'); }
+                if (data.reaction) {
+                    badge.innerText = data.reaction;
+                    badge.classList.remove('hidden');
+                } else {
+                    badge.classList.add('hidden');
+                }
             }
         }
     };
@@ -411,41 +361,133 @@ function initWebSocket() {
 async function loadUsers() {
     const list = document.getElementById('user-list');
     list.innerHTML = '<p>Loading contacts...</p>';
-
+    
     try {
-        const res = await apiFetch('/api/users');
+        const res = await fetch('/api/users', { credentials: 'include' });
         if (!res.ok) throw new Error('Failed to fetch users');
-        usersList = await res.json();
-
+        
+        usersList = await res.json(); 
+        
         list.innerHTML = '';
         if (usersList.length === 0) {
-            list.innerHTML = `<div class="empty-state" style="padding:20px;"><p>No other users found.</p></div>`;
+            list.innerHTML = `<div class="empty-state" style="padding:20px;"><p>No friends yet. Search for users above!</p></div>`;
             return;
         }
-
+        
         usersList.forEach(user => {
-            const src = (user.profile_pic && user.profile_pic !== 'default.png')
-                ? `/uploads/${user.profile_pic}`
-                : initialsAvatar(user.username, 40);
+            const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
             list.innerHTML += `
-                <div class="user-item" onclick="openChat(${user.id}, '${escapeHtml(user.username)}')" id="user-item-${user.id}">
-                    <img src="${src}" class="avatar small" alt="${escapeHtml(user.username)}" onerror="handleAvatarError(this)">
-                    <span>@${escapeHtml(user.username)}</span>
+                <div class="user-item" onclick="openChat(${user.id}, '${user.username}')" id="user-item-${user.id}">
+                    <img src="${pic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
+                    <span>@${user.username}</span>
                 </div>
             `;
         });
-    } catch (err) { list.innerHTML = `<p style="padding:15px; color:red;">${escapeHtml(err.message)}</p>`; }
+    } catch (err) { list.innerHTML = `<p style="padding:15px; color:red;">${err.message}</p>`; }
+}
+
+// NEW: Search Users
+async function searchUsers() {
+    const query = document.getElementById('user-search').value;
+    const list = document.getElementById('user-list');
+    
+    if (query.trim() === '') {
+        return loadUsers(); // Reset to friends list if search is empty
+    }
+
+    try {
+        const res = await fetch(`/api/users?search=${encodeURIComponent(query)}`, { credentials: 'include' });
+        const users = await res.json();
+        
+        list.innerHTML = '';
+        if (users.length === 0) {
+            list.innerHTML = `<div class="empty-state" style="padding:20px;"><p>No users found matching "${query}"</p></div>`;
+            return;
+        }
+        
+        users.forEach(user => {
+            const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
+            list.innerHTML += `
+                <div class="user-item" style="justify-content: space-between;">
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <img src="${pic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
+                        <span>@${user.username}</span>
+                    </div>
+                    <button onclick="sendFriendRequest(${user.id})" style="background:#0095f6; color:white; border:none; padding:5px 10px; border-radius:5px; cursor:pointer; font-size:12px; font-weight:bold;">Add Friend</button>
+                </div>
+            `;
+        });
+    } catch (err) { list.innerHTML = `<p style="padding:15px; color:red;">${err.message}</p>`; }
+}
+
+async function sendFriendRequest(userId) {
+    try {
+        const res = await fetch('/api/friends/request', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ receiver_id: userId })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        showToast('Friend request sent!', 'success');
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
+
+async function loadRequests() {
+    const container = document.getElementById('requests-container');
+    container.classList.toggle('hidden');
+    if (container.classList.contains('hidden')) return;
+
+    container.innerHTML = '<p style="color:#888;">Loading requests...</p>';
+    try {
+        const res = await fetch('/api/friends/requests', { credentials: 'include' });
+        const requests = await res.json();
+        
+        container.innerHTML = '<h4 style="color:#0095f6; margin-bottom:10px;">Friend Requests</h4>';
+        if (requests.length === 0) {
+            container.innerHTML += '<p style="color:#888; font-size:12px;">No pending requests.</p>';
+            return;
+        }
+        requests.forEach(req => {
+            container.innerHTML += `
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; background:#1a1a1a; padding:8px; border-radius:5px;">
+                    <span style="font-size:13px;">@${req.username}</span>
+                    <div>
+                        <button onclick="respondRequest(${req.id}, 'accept')" style="background:#10b981; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px; margin-right:5px;">Accept</button>
+                        <button onclick="respondRequest(${req.id}, 'decline')" style="background:#ed4956; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px;">Decline</button>
+                    </div>
+                </div>
+            `;
+        });
+    } catch (err) { container.innerHTML = `<p style="color:red;">Failed to load requests</p>`; }
+}
+
+async function respondRequest(requestId, action) {
+    try {
+        await fetch('/api/friends/respond', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ request_id: requestId, action })
+        });
+        showToast(`Request ${action}ed`, 'success');
+        loadRequests();
+        loadUsers(); // Refresh friends list if accepted
+    } catch (err) { showToast('Failed to respond', 'error'); }
 }
 
 async function openChat(userId, username) {
     currentChatUserId = userId;
     document.querySelectorAll('.user-item').forEach(el => el.classList.remove('active'));
     const activeItem = document.getElementById(`user-item-${userId}`);
-    if (activeItem) activeItem.classList.add('active');
+    if(activeItem) activeItem.classList.add('active');
 
     document.getElementById('chat-header').innerText = `Chatting with @${username}`;
     document.getElementById('chat-form').classList.remove('hidden');
-
+    
     cancelReply();
     unreadCount = 0;
     document.getElementById('notif-badge').classList.add('hidden');
@@ -454,58 +496,56 @@ async function openChat(userId, username) {
     history.innerHTML = '<p style="color:#888; text-align:center;">Loading messages...</p>';
 
     try {
-        const res = await apiFetch(`/api/messages/${userId}`);
+        const res = await fetch(`/api/messages/${userId}`, { credentials: 'include' });
         const messages = await res.json();
         history.innerHTML = '';
         if (messages.length === 0) {
-            history.innerHTML = '<div class="empty-state"><p>No messages yet. Say hi!</p></div>';
+             history.innerHTML = '<p style="color:#888; text-align:center;">No messages yet. Say hi!</p>';
         }
         messages.forEach(msg => {
             const type = msg.sender_id == currentUserId ? 'sent' : 'received';
             appendMessage(msg.text, type, msg.reply_to_text, msg.id, msg.reaction, msg.is_deleted);
         });
-    } catch (err) { history.innerHTML = '<div class="empty-state"><p style="color:red;">Error loading messages.</p></div>'; }
+    } catch (err) { history.innerHTML = '<p style="color:red; text-align:center;">Error loading messages.</p>'; }
 }
 
+// --- NEW ADVANCED MESSAGE LOGIC ---
 function appendMessage(text, type, replyToText = null, msgId = null, reaction = null, isDeleted = 0) {
     const history = document.getElementById('chat-history');
-    if (msgId != null) messageCache.set(String(msgId), isDeleted ? 'This message was deleted' : text);
+    
+    let quotedHtml = '';
+    if (replyToText) {
+        quotedHtml = `<div class="quoted-message">${replyToText}</div>`;
+    }
 
-    let quotedHtml = replyToText ? `<div class="quoted-message">${escapeHtml(replyToText)}</div>` : '';
     const deletedClass = isDeleted ? 'deleted' : '';
-    const displayText = isDeleted ? 'This message was deleted' : escapeHtml(text);
-    const reactionHtml = reaction
-        ? `<div class="reaction-badge" id="reaction-${msgId}">${reaction}</div>`
-        : `<div class="reaction-badge hidden" id="reaction-${msgId}"></div>`;
+    const displayText = isDeleted ? 'This message was deleted' : text;
+    const reactionHtml = reaction ? `<div class="reaction-badge" id="reaction-${msgId}">${reaction}</div>` : `<div class="reaction-badge hidden" id="reaction-${msgId}"></div>`;
 
-    let messageHTML = type === 'sent' ? `
-            <button class="action-dots-btn" data-msg-id="${msgId}" data-deleted="${isDeleted}">⋮</button>
-            <div class="message-content">
-                <div class="message-bubble ${type} ${deletedClass}" id="bubble-${msgId}">
-                    <div id="text-${msgId}">${quotedHtml}${displayText}</div>
-                </div>
-                ${reactionHtml}
-            </div>` : `
+    let messageHTML = '';
+    if (type === 'sent') {
+        messageHTML = `
+            <button class="action-dots-btn" onclick="openActionModal(${msgId}, '${text.replace(/'/g, "\\'")}', ${isDeleted})">⋮</button>
             <div class="message-content">
                 <div class="message-bubble ${type} ${deletedClass}" id="bubble-${msgId}">
                     <div id="text-${msgId}">${quotedHtml}${displayText}</div>
                 </div>
                 ${reactionHtml}
             </div>
-            <button class="action-dots-btn" data-msg-id="${msgId}" data-deleted="${isDeleted}">⋮</button>`;
-
-    const container = document.createElement('div');
-    container.className = `message-container ${type}`;
-    container.innerHTML = messageHTML;
-    history.appendChild(container);
-
-    const dotsBtn = container.querySelector('.action-dots-btn');
-    if (dotsBtn) {
-        dotsBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            openActionModal(dotsBtn.dataset.msgId, messageCache.get(String(dotsBtn.dataset.msgId)) || '', parseInt(dotsBtn.dataset.deleted));
-        });
+        `;
+    } else {
+        messageHTML = `
+            <div class="message-content">
+                <div class="message-bubble ${type} ${deletedClass}" id="bubble-${msgId}">
+                    <div id="text-${msgId}">${quotedHtml}${displayText}</div>
+                </div>
+                ${reactionHtml}
+            </div>
+            <button class="action-dots-btn" onclick="openActionModal(${msgId}, '${text.replace(/'/g, "\\'")}', ${isDeleted})">⋮</button>
+        `;
     }
+
+    history.innerHTML += `<div class="message-container ${type}">${messageHTML}</div>`;
     history.scrollTop = history.scrollHeight;
 }
 
@@ -514,25 +554,45 @@ function sendMessage(e) {
     const input = document.getElementById('chat-input');
     const text = input.value;
     if (!text || !socket) return;
-    if (text.length > 5000) return showToast('Message too long (max 5000)', 'error');
 
-    socket.send(JSON.stringify({ type: 'chat', receiver_id: currentChatUserId, text, reply_to_text: currentReply }));
+    const payload = { 
+        type: 'chat', 
+        receiver_id: currentChatUserId, 
+        text: text,
+        reply_to_text: currentReply 
+    };
+
+    socket.send(JSON.stringify(payload));
+    appendMessage(text, 'sent', currentReply, 'temp-' + Date.now());
+    
     input.value = '';
     cancelReply();
 }
 
+// --- ACTION MODAL LOGIC ---
 function openActionModal(msgId, text, isDeleted = 0) {
-    if (!msgId) return;
-    activeMessageId = msgId; activeMessageText = text; activeMessageDeleted = isDeleted;
+    if (typeof msgId === 'string' && msgId.includes('temp-')) return; 
+    activeMessageId = msgId;
+    activeMessageText = text;
+    activeMessageDeleted = isDeleted;
 
     const editBtn = document.getElementById('btn-edit');
     const deleteBtn = document.getElementById('btn-delete');
-    if (isDeleted) { editBtn.classList.add('hidden'); deleteBtn.classList.add('hidden'); }
-    else { editBtn.classList.remove('hidden'); deleteBtn.classList.remove('hidden'); }
+    if (isDeleted) {
+        editBtn.classList.add('hidden');
+        deleteBtn.classList.add('hidden');
+    } else {
+        editBtn.classList.remove('hidden');
+        deleteBtn.classList.remove('hidden');
+    }
+
     document.getElementById('action-modal').classList.remove('hidden');
 }
 
-function closeActionModal(e) { if (e && e.target.id !== 'action-modal') return; document.getElementById('action-modal').classList.add('hidden'); }
+function closeActionModal(e) {
+    if (e && e.target.id !== 'action-modal') return;
+    document.getElementById('action-modal').classList.add('hidden');
+}
 
 function sendReaction(emoji) {
     if (!activeMessageId || !socket) return;
@@ -540,20 +600,24 @@ function sendReaction(emoji) {
     closeActionModal();
 }
 
-function triggerReply() { closeActionModal(); setupReply(activeMessageText); }
+function triggerReply() {
+    closeActionModal();
+    setupReply(activeMessageText);
+}
 
 function triggerEdit() {
     closeActionModal();
     const newText = prompt("Edit your message:", activeMessageText);
     if (newText !== null && newText.trim() !== "") {
-        if (newText.length > 5000) return showToast('Message too long (max 5000)', 'error');
         socket.send(JSON.stringify({ type: 'edit', message_id: activeMessageId, new_text: newText }));
     }
 }
 
 function triggerDelete() {
     closeActionModal();
-    if (confirm("Are you sure you want to delete this message?")) socket.send(JSON.stringify({ type: 'delete', message_id: activeMessageId }));
+    if (confirm("Are you sure you want to delete this message?")) {
+        socket.send(JSON.stringify({ type: 'delete', message_id: activeMessageId }));
+    }
 }
 
 function triggerForward() {
@@ -561,16 +625,23 @@ function triggerForward() {
     document.getElementById('forward-modal').classList.remove('hidden');
     const list = document.getElementById('forward-user-list');
     list.innerHTML = '';
+    
     usersList.forEach(user => {
         if (user.id === currentChatUserId) return;
-        const src = (user.profile_pic && user.profile_pic !== 'default.png')
-            ? `/uploads/${user.profile_pic}`
-            : initialsAvatar(user.username, 40);
-        list.innerHTML += `<div class="user-item" onclick="executeForward(${user.id})"><img src="${src}" class="avatar small" alt="${escapeHtml(user.username)}" onerror="handleAvatarError(this)"><span>@${escapeHtml(user.username)}</span></div>`;
+        const pic = user.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${user.profile_pic}`;
+        list.innerHTML += `
+            <div class="user-item" onclick="executeForward(${user.id})">
+                <img src="${pic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
+                <span>@${user.username}</span>
+            </div>
+        `;
     });
 }
 
-function closeForwardModal(e) { if (e && e.target.id !== 'forward-modal') return; document.getElementById('forward-modal').classList.add('hidden'); }
+function closeForwardModal(e) {
+    if (e && e.target.id !== 'forward-modal') return;
+    document.getElementById('forward-modal').classList.add('hidden');
+}
 
 function executeForward(targetUserId) {
     closeForwardModal();
@@ -586,4 +657,7 @@ function setupReply(messageText) {
     document.getElementById('chat-input').focus();
 }
 
-function cancelReply() { currentReply = null; document.getElementById('reply-preview').classList.add('hidden'); }
+function cancelReply() {
+    currentReply = null;
+    document.getElementById('reply-preview').classList.add('hidden');
+}
