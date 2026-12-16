@@ -206,7 +206,7 @@ async function createPost(e) {
     const imageInput = document.getElementById('post-image');
     const caption = document.getElementById('post-caption').value;
 
-    if (!imageInput.files[0]) return showToast('Please select an image', 'error');
+    if (!imageInput.files[0]) return showToast('Please select an image or video', 'error');
     
     setLoading('post-btn', true, 'Posting...');
     const formData = new FormData();
@@ -250,13 +250,24 @@ async function loadFeed() {
             const profilePic = post.profile_pic === 'default.png' ? 'https://via.placeholder.com/40' : `/uploads/${post.profile_pic}`;
             const likeClass = post.user_liked > 0 ? 'liked' : '';
 
+            // CHECK IF MEDIA IS A VIDEO OR IMAGE
+            const url = post.image_url || '';
+            const isVideo = url.startsWith('vid-') || /\.(mp4|webm|mov|ogg)$/i.test(url);
+            
+            let mediaHtml = '';
+            if (isVideo) {
+                mediaHtml = `<video src="/posts/${url}" class="post-video" controls playsinline preload="metadata"></video>`;
+            } else {
+                mediaHtml = `<img src="/posts/${url}" class="post-image" alt="Post" onerror="this.src='https://via.placeholder.com/400x400?text=Image+Unavailable'">`;
+            }
+
             feedContainer.innerHTML += `
                 <div class="post-card">
                     <div class="post-header">
                         <img src="${profilePic}" class="avatar" alt="Profile" onerror="this.src='https://via.placeholder.com/40'">
                         <div><h4>@${post.username}</h4><span style="font-size: 11px; color: #888;">${new Date(post.created_at).toLocaleString()}</span></div>
                     </div>
-                    <img src="/posts/${post.image_url}" class="post-image" alt="Post" onerror="this.src='https://via.placeholder.com/400x400?text=Image+Unavailable'">
+                    ${mediaHtml}
                     <div class="post-actions">
                         <button class="action-btn ${likeClass}" onclick="toggleLike(${post.id})">❤️ ${post.like_count}</button>
                         <button class="action-btn" onclick="openComments(${post.id})">💬 ${post.comment_count}</button>
@@ -386,14 +397,11 @@ async function loadUsers() {
     } catch (err) { list.innerHTML = `<p style="padding:15px; color:red;">${err.message}</p>`; }
 }
 
-// NEW: Search Users
 async function searchUsers() {
     const query = document.getElementById('user-search').value;
     const list = document.getElementById('user-list');
     
-    if (query.trim() === '') {
-        return loadUsers(); // Reset to friends list if search is empty
-    }
+    if (query.trim() === '') return loadUsers();
 
     try {
         const res = await fetch(`/api/users?search=${encodeURIComponent(query)}`, { credentials: 'include' });
@@ -431,9 +439,7 @@ async function sendFriendRequest(userId) {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error);
         showToast('Friend request sent!', 'success');
-    } catch (err) {
-        showToast(err.message, 'error');
-    }
+    } catch (err) { showToast(err.message, 'error'); }
 }
 
 async function loadRequests() {
@@ -475,7 +481,7 @@ async function respondRequest(requestId, action) {
         });
         showToast(`Request ${action}ed`, 'success');
         loadRequests();
-        loadUsers(); // Refresh friends list if accepted
+        loadUsers();
     } catch (err) { showToast('Failed to respond', 'error'); }
 }
 
@@ -509,7 +515,6 @@ async function openChat(userId, username) {
     } catch (err) { history.innerHTML = '<p style="color:red; text-align:center;">Error loading messages.</p>'; }
 }
 
-// --- NEW ADVANCED MESSAGE LOGIC ---
 function appendMessage(text, type, replyToText = null, msgId = null, reaction = null, isDeleted = 0) {
     const history = document.getElementById('chat-history');
     
@@ -569,7 +574,6 @@ function sendMessage(e) {
     cancelReply();
 }
 
-// --- ACTION MODAL LOGIC ---
 function openActionModal(msgId, text, isDeleted = 0) {
     if (typeof msgId === 'string' && msgId.includes('temp-')) return; 
     activeMessageId = msgId;
